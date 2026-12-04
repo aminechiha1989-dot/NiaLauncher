@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -350,70 +351,28 @@ fun openColorOs(ctx: Context, comps: List<Pair<String, String>>) {
 @Composable
 fun LockPage(act: MainActivity) {
     val ctx = LocalContext.current
-    val sc = LocalSC.current
     val (p, t) = rememberPrefs()
-    val font = remember(t) { p.getInt("lk_font", 0) }; val weight = remember(t) { p.getInt("lk_weight", 6) }
-    val size = remember(t) { p.getInt("lk_size", 1) }; val color = remember(t) { p.getInt("lk_color", LOCK_COLORS[0]) }
-    val home = remember(t) { p.getString("wall_home", "ios") ?: "ios" }
-    val lockKey = remember(t) { (p.getString("wall_lock", "same") ?: "same").let { if (it == "same") home else it } }
-    // live preview
-    Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(22.dp))) {
-        Thumb(lockKey, Modifier.fillMaxSize())
-        Column(Modifier.align(Alignment.TopCenter).padding(top = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("jeudi 4 décembre", color = Color(color).copy(alpha = .9f), fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text("09:41", color = Color(color), fontFamily = clockFont(font), fontWeight = WEIGHTS[weight.coerceIn(0, 8)], fontSize = (remember(t) { p.getInt("lk_px", LOCK_SIZES[size.coerceIn(0, 2)].second) } * .62f).sp)
+    val prof = remember(t) { Profiles.active(p) }
+    val conf = androidx.compose.ui.platform.LocalConfiguration.current
+    val sc = .5f
+    // live preview of the current lock screen
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Box(Modifier.size((conf.screenWidthDp * sc).dp, (conf.screenHeightDp * sc).dp).clip(RoundedCornerShape(24.dp)).clickable { act.openPage.value = "lockedit" }) {
+            Box(Modifier.requiredSize(conf.screenWidthDp.dp, conf.screenHeightDp.dp).graphicsLayer { scaleX = sc; scaleY = sc }) { LockFace(prof, live = false) }
         }
     }
-    Spacer(Modifier.height(8.dp))
-    Group { Cell("Voir en vrai", "👁", IOS.blue) { if (LockOverlay.mode(ctx) == 1) LockOverlay.show(ctx) else NiaLock.show(ctx) }; Sep(); Cell("Changer le fond de l'écran verrouillé", "❀", IOS.cyan) { act.pickWallpaper("lock") } }
-    Footer("Astuce : sur l'écran verrouillé Nia, fais un appui long pour revenir directement ici.")
+    Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(IOS.blue).clickable { act.openPage.value = "lockedit" }.padding(14.dp), contentAlignment = Alignment.Center) {
+            Text("Personnaliser", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
+        Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(LocalSC.current.cell).clickable { act.openPage.value = "lockstudio" }.padding(14.dp), contentAlignment = Alignment.Center) {
+            Text("Mes écrans", color = IOS.blue, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 17.sp) }
+    }
+    Footer("Personnaliser : touche l'heure (police, épaisseur, taille, couleur), la ligne du haut (date, météo, rendez-vous, batterie) ou les widgets ; balaye à gauche/droite pour les filtres ; « Photo » pour ta photo. Sur l'écran verrouillé, un appui long ouvre aussi « Mes écrans ».")
+    Spacer(Modifier.height(6.dp))
+    Group { Cell("Tester maintenant", "👁", IOS.blue) { if (LockOverlay.mode(ctx) == 1) LockOverlay.show(ctx) else NiaLock.show(ctx) } }
     Header("Activation")
     LockSteps(act)
     LockModeAndDiag()
-    Header("Police de l'heure")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        CLOCK_FONTS.forEachIndexed { i, (n, f) ->
-            Column(Modifier.clip(RoundedCornerShape(12.dp)).background(if (i == font) IOS.blue.copy(alpha = .25f) else sc.cell)
-                .border(if (i == font) 2.dp else 0.dp, IOS.blue, RoundedCornerShape(12.dp)).clickable { p.set { putInt("lk_font", i) } }.padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("12", color = sc.text, fontFamily = f, fontWeight = FontWeight.Bold, fontSize = 26.sp); Text(n, color = sc.sub, fontFamily = SF, fontSize = 11.sp)
-            }
-        }
-    }
-    Header("Épaisseur")
-    Group {
-        var w by remember(weight) { mutableFloatStateOf(weight.toFloat()) }
-        Slider(w, { w = it }, valueRange = 0f..8f, steps = 7, onValueChangeFinished = { p.set { putInt("lk_weight", w.toInt()) } }, modifier = Modifier.padding(horizontal = 14.dp))
-    }
-    Header("Taille de l'heure")
-    val px = remember(t) { p.getInt("lk_px", LOCK_SIZES[size.coerceIn(0, 2)].second) }
-    Segmented(LOCK_SIZES.map { it.first }, LOCK_SIZES.indexOfFirst { it.second == px }) { i -> p.set { putInt("lk_size", i); putInt("lk_px", LOCK_SIZES[i].second) } }
-    Group {
-        var v by remember(px) { mutableFloatStateOf(px.toFloat()) }
-        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("A", fontSize = 12.sp, color = sc.text)
-            Slider(v, { v = it }, valueRange = 50f..170f, onValueChangeFinished = { p.set { putInt("lk_px", v.toInt()) } }, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-            Text("A", fontSize = 24.sp, color = sc.text)
-        }
-    }
-    Header("Couleur")
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(sc.cell).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        LOCK_COLORS.forEach { c -> Box(Modifier.size(30.dp).clip(CircleShape).background(Color(c)).border(if (c == color) 3.dp else 1.dp, if (c == color) IOS.blue else Color(0x55888888), CircleShape)
-            .clickable { p.set { putInt("lk_color", c) } }) }
-    }
-    Header("Sur l'écran verrouillé")
-    Group {
-        ToggleCell("Widgets (météo, batterie, réveil, agenda)", remember(t) { p.getBoolean("lk_widgets", true) }) { v -> p.set { putBoolean("lk_widgets", v) } }; Sep(false)
-        ToggleCell("Notifications", remember(t) { p.getBoolean("lk_notifs", true) }) { v -> p.set { putBoolean("lk_notifs", v) } }; Sep(false)
-        ToggleCell("Lampe torche et appareil photo", remember(t) { p.getBoolean("lk_buttons", true) }) { v -> p.set { putBoolean("lk_buttons", v) } }
-    }
-    Header("Message")
-    Group {
-        var m by remember { mutableStateOf(p.getString("lk_msg", "") ?: "") }
-        BasicTextField(m, { m = it; p.edit().putString("lk_msg", it).apply() }, singleLine = true, textStyle = TextStyle(color = sc.text, fontFamily = SF, fontSize = 17.sp),
-            cursorBrush = SolidColor(IOS.blue), modifier = Modifier.fillMaxWidth().padding(14.dp),
-            decorationBox = { inner -> if (m.isEmpty()) Text("ex. Si trouvé, appelez le 2x xxx xxx", color = sc.sub, fontFamily = SF, fontSize = 17.sp); inner() })
-    }
 }
 
 /* ---------------- Home screen ---------------- */

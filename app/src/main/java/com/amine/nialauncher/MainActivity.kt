@@ -351,7 +351,7 @@ fun syncSystemWallpaper(ctx: Context) {
     Thread {
         try {
             val home = p.getString("wall_home", "ios") ?: "ios"
-            val lock = (p.getString("wall_lock", "same") ?: "same").let { if (it == "same") home else it }
+            val lock = Profiles.wallKey(p, Profiles.active(p))
             val wm = android.app.WallpaperManager.getInstance(ctx)
             wallBitmap(ctx, home)?.let { wm.setBitmap(it, null, true, android.app.WallpaperManager.FLAG_SYSTEM) }
             wallBitmap(ctx, lock)?.let { wm.setBitmap(it, null, true, android.app.WallpaperManager.FLAG_LOCK) }

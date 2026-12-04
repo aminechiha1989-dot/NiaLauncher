@@ -104,7 +104,14 @@ fun NiaRoot(act: MainActivity) {
     var welcome by remember { mutableStateOf(!p.getBoolean("onboarded", false)) }
     LaunchedEffect(act.resumeTick.intValue) { if (act.resumeTick.intValue > 1 && act.openPage.value == null) settingsPage = null }
     val openReq = act.openPage.value
-    LaunchedEffect(openReq) { if (openReq != null) { settingsPage = openReq; welcome = false; act.openPage.value = null } }
+    var lockStudio by remember { mutableIntStateOf(0) }   // 0 = fermé, 1 = galerie, 2 = éditeur
+    LaunchedEffect(openReq) {
+        if (openReq != null) {
+            welcome = false
+            when (openReq) { "lockstudio" -> lockStudio = 1; "lockedit" -> lockStudio = 2; else -> settingsPage = openReq }
+            act.openPage.value = null
+        }
+    }
 
     CompositionLocalProvider(LocalUi provides ui) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -112,6 +119,7 @@ fun NiaRoot(act: MainActivity) {
             AnimatedVisibility(settingsPage != null, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
                 IosSettings(act, apps, start = settingsPage ?: "root", onClose = { settingsPage = null })
             }
+            if (lockStudio != 0) LockStudio(act, startEdit = lockStudio == 2) { lockStudio = 0 }
             if (welcome) Welcome(onSetup = { welcome = false; p.edit().putBoolean("onboarded", true).apply(); settingsPage = "setup" },
                 onLater = { welcome = false; p.edit().putBoolean("onboarded", true).apply() })
         }

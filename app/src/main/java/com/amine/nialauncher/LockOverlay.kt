@@ -61,7 +61,7 @@ object LockOverlay {
                 setViewTreeLifecycleOwner(o); setViewTreeSavedStateRegistryOwner(o); setViewTreeViewModelStoreOwner(o)
                 setContent {
                     IosLock(requirePin = hasPin(app), onUnlock = { after -> hide(app); after?.invoke() },
-                        onCustomize = { hide(app); safeStart(app, Intent(app, MainActivity::class.java).putExtra("open", "lock")) })
+                        onCustomize = { hide(app); safeStart(app, Intent(app, MainActivity::class.java).putExtra("open", "lockstudio")) })
                 }
             }
             val lp = WindowManager.LayoutParams(
