@@ -87,14 +87,26 @@ object NiaLock {
     fun enabled(ctx: Context) = ctx.getSharedPreferences("nia", Context.MODE_PRIVATE).getBoolean("lockscreen", false)
     fun start(ctx: Context) { try { ContextCompat.startForegroundService(ctx, Intent(ctx, LockOverlayService::class.java)) } catch (_: Throwable) {} }
     fun stop(ctx: Context) { try { ctx.stopService(Intent(ctx, LockOverlayService::class.java)) } catch (_: Throwable) {} }
-    fun show(ctx: Context) {
-        try { ctx.startActivity(Intent(ctx, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)) } catch (_: Throwable) {}
+    fun intent(ctx: Context) = Intent(ctx, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
+    fun show(ctx: Context) { try { ctx.startActivity(intent(ctx)) } catch (_: Throwable) {} }
+    /** Second path that works even when ColorOS blocks background pop-ups: a full-screen-intent notification. */
+    fun showViaNotification(ctx: Context) {
+        try {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("lockfs", "Affichage écran verrouillé", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false) })
+            val pi = android.app.PendingIntent.getActivity(ctx, 3, intent(ctx), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+            val n = NotificationCompat.Builder(ctx, "lockfs").setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle("Nia")
+                .setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_ALARM).setSilent(true)
+                .setFullScreenIntent(pi, true).setAutoCancel(true).build()
+            nm.notify(8, n)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ try { nm.cancel(8) } catch (_: Throwable) {} }, 4000)
+        } catch (_: Throwable) {}
     }
 }
 
 class LockOverlayService : Service() {
     private val rcv = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { if (i.action == Intent.ACTION_SCREEN_OFF) NiaLock.show(c) }
+        override fun onReceive(c: Context, i: Intent) { if (i.action == Intent.ACTION_SCREEN_OFF) { NiaLock.show(c); NiaLock.showViaNotification(c) } }
     }
     override fun onCreate() {
         super.onCreate()
@@ -119,7 +131,8 @@ class BootReceiver : BroadcastReceiver() {
 class LockActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true)
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(false) }
+        try { getSystemService(NotificationManager::class.java).cancel(8) } catch (_: Throwable) {}
         @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_FULLSCREEN)
         val p = getSharedPreferences("nia", Context.MODE_PRIVATE)

@@ -432,6 +432,7 @@ fun PosterEditor(th: NiaTheme, act: MainActivity, onPreview: () -> Unit) {
             Switch(cfg.lockSame, { put { putBoolean("pz_lock", it) } })
         }
     }
+    LockSetup(th, act)
     Text("Choisis un thème, puis personnalise tout en dessous :", color = Color(0xFF999999), fontSize = 12.sp)
     FlowRow {
         POSTER_PRESETS.forEach { pr ->
@@ -498,4 +499,76 @@ fun PosterEditor(th: NiaTheme, act: MainActivity, onPreview: () -> Unit) {
     key(v) { FlowRow { Chip("Français", !cfg.en, th) { put { putBoolean("poster_en", false) } }; Chip("English", cfg.en, th) { put { putBoolean("poster_en", true) } } } }
     Text("Astuces : glisse vers le haut = toutes les apps · double-tap = verrouiller · appui long = réglages · ville météo : section « Au premier coup d'œil ».",
         color = Color(0xFF999999), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+}
+
+
+/* ======================= Lock screen activation assistant ======================= */
+fun openColorOs(ctx: Context, comps: List<Pair<String, String>>) {
+    for ((pk, cl) in comps) {
+        try { ctx.startActivity(Intent().setComponent(ComponentName(pk, cl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Throwable) {}
+    }
+    safeStart(ctx, Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")))
+}
+
+@Composable
+fun LockSetup(th: NiaTheme, act: MainActivity) {
+    val ctx = LocalContext.current
+    val p = remember { niaPrefs(ctx) }
+    var r by remember { mutableIntStateOf(0) }
+    // re-check every time the user comes back from a settings page
+    LaunchedEffect(Unit) { while (true) { delay(1500); r++ } }
+    val overlay = remember(r) { canOverlay(ctx) }
+    val notifs = remember(r) { androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled() }
+    val fsi = remember(r) { if (android.os.Build.VERSION.SDK_INT >= 34) ctx.getSystemService(android.app.NotificationManager::class.java).canUseFullScreenIntent() else true }
+    val battery = remember(r) { try { ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) } catch (_: Throwable) { false } }
+    val on = remember(r) { p.getBoolean("lockscreen", false) }
+    val allOk = overlay && notifs && fsi && on
+
+    @Composable fun Step(ok: Boolean?, label: String, onClick: () -> Unit) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x22FFFFFF)).clickable { onClick() }.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(when (ok) { true -> "✅"; false -> "❌"; null -> "👉" }, fontSize = 18.sp)
+            Spacer(Modifier.width(10.dp))
+            Text(label, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        }
+    }
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(16.dp))
+        .background(if (allOk) Color(0x2200C853) else Color(0x33FF5252)).padding(12.dp)) {
+        Column {
+            Text(if (allOk) "🔒 Écran de verrouillage Nia : ACTIF" else "🔒 Écran de verrouillage : à activer (touche chaque ligne ❌)",
+                color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.padding(bottom = 8.dp))
+            Step(overlay, "1. Autoriser « Afficher par-dessus les autres apps »") {
+                safeStart(ctx, Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}")))
+            }
+            Step(notifs, "2. Autoriser les notifications") {
+                if (android.os.Build.VERSION.SDK_INT >= 33) act.askNotifPermission()
+                else safeStart(ctx, Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 34) Step(fsi, "3. Autoriser les notifications plein écran") {
+                safeStart(ctx, Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, android.net.Uri.parse("package:${ctx.packageName}")))
+            }
+            Step(battery, "4. Batterie : aucune restriction pour Nia") {
+                @Suppress("BatteryLife")
+                safeStart(ctx, Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}")))
+            }
+            Step(null, "5. Oppo : autoriser le démarrage automatique") {
+                openColorOs(ctx, listOf("com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+                    "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.StartupAppListActivity",
+                    "com.coloros.safecenter" to "com.coloros.privacypermissionsentry.PermissionTopActivity"))
+            }
+            Step(null, "6. Oppo : autoriser les « fenêtres pop-up » / « afficher sur l'écran de verrouillage »") {
+                openColorOs(ctx, listOf("com.coloros.safecenter" to "com.coloros.safecenter.permission.floatwindow.FloatWindowListActivity",
+                    "com.oplus.safecenter" to "com.oplus.safecenter.permission.floatwindow.FloatWindowListActivity",
+                    "com.coloros.safecenter" to "com.coloros.safecenter.permission.PermissionManagerActivity"))
+            }
+            Step(on, if (on) "7. Écran de verrouillage Nia activé (toucher pour désactiver)" else "7. ACTIVER l'écran de verrouillage Nia") {
+                if (!on && !overlay) { Toast.makeText(ctx, "Fais d'abord l'étape 1", Toast.LENGTH_SHORT).show(); return@Step }
+                p.edit().putBoolean("lockscreen", !on).putBoolean("pz_lock", true).apply()
+                if (!on) { NiaLock.start(ctx); Toast.makeText(ctx, "Activé ✔ Éteins puis rallume l'écran pour tester", Toast.LENGTH_LONG).show() } else NiaLock.stop(ctx)
+                r++; NiaState.bump()
+            }
+            Text("Pour l'étape 6 : Paramètres → Applications → Nia Launcher → Autorisations → Autres autorisations → coche « Afficher sur l'écran de verrouillage » et « Fenêtres pop-up ».",
+                color = Color(0xFFCCCCCC), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
 }
