@@ -55,7 +55,8 @@ class LockActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_FULLSCREEN)
         try { getSystemService(NotificationManager::class.java).cancel(8) } catch (_: Throwable) {}
-        niaPrefs(this).edit().putLong("dg_shown", System.currentTimeMillis()).putString("dg_how", "écran Nia (au-dessus d'Oppo)").apply()
+        niaPrefs(this).edit().putLong("dg_act", System.currentTimeMillis()).putLong("dg_shown", System.currentTimeMillis()).putString("dg_how", "écran Nia (au-dessus d'Oppo)").apply()
+        LockOverlay.hide(this)
         setContent { BackHandler { }; IosLock(onUnlock = { unlock(it) }, onCustomize = {
             unlock { try { startActivity(Intent(this, MainActivity::class.java).putExtra("open", "lockstudio").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {} } }) }
     }

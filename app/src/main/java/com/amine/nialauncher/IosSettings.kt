@@ -58,7 +58,7 @@ val PAGES = listOf(
     Pg("home", "Écran d'accueil et bibliothèque", "▦", IOS.blue, 1), Pg("appearance", "Apparence et icônes", "◐", IOS.purple, 1),
     Pg("notifications", "Notifications", "🔔", IOS.red, 2), Pg("widgets", "Widgets", "▤", IOS.orange, 2), Pg("weather", "Météo", "☁", IOS.cyan, 2),
     Pg("search", "Recherche", "🔍", IOS.gray, 2), Pg("gestures", "Gestes", "✋", IOS.teal, 2), Pg("screentime", "Temps d'écran", "⏳", IOS.purple, 2),
-    Pg("privacy", "Confidentialité et sécurité", "✋", IOS.blue, 3), Pg("battery", "Batterie et autorisations", "▮", IOS.green, 3), Pg("general", "Général", "⚙", IOS.gray, 3),
+    Pg("repair", "Dépannage écran verrouillé", "🛠", IOS.red, 3), Pg("privacy", "Confidentialité et sécurité", "✋", IOS.blue, 3), Pg("battery", "Batterie et autorisations", "▮", IOS.green, 3), Pg("general", "Général", "⚙", IOS.gray, 3),
 )
 
 @Composable
@@ -97,6 +97,7 @@ fun IosSettings(act: MainActivity, apps: List<App>, start: String, onClose: () -
                         "privacy" -> PrivacyPage(apps)
                         "battery" -> PermissionsPage(act)
                         "general" -> GeneralPage(act)
+                        "repair" -> RepairPage(act)
                     }
                     Spacer(Modifier.height(50.dp))
                 }
@@ -369,7 +370,7 @@ fun LockPage(act: MainActivity) {
     }
     Footer("Personnaliser : touche l'heure (police, épaisseur, taille, couleur), la ligne du haut (date, météo, rendez-vous, batterie) ou les widgets ; balaye à gauche/droite pour les filtres ; « Photo » pour ta photo. Sur l'écran verrouillé, un appui long ouvre aussi « Mes écrans ».")
     Spacer(Modifier.height(6.dp))
-    Group { Cell("Tester maintenant", "👁", IOS.blue) { if (LockOverlay.mode(ctx) == 1) LockOverlay.show(ctx) else NiaLock.show(ctx) } }
+    Group { Cell("Ça ne marche pas ? Dépannage automatique", "🛠", IOS.red) { act.openPage.value = "repair" }; Sep(); Cell("Tester maintenant", "👁", IOS.blue) { if (LockOverlay.mode(ctx) == 1) LockOverlay.show(ctx) else NiaLock.show(ctx) } }
     Header("Activation")
     LockSteps(act)
     LockModeAndDiag()
@@ -700,5 +701,83 @@ fun LockModeAndDiag() {
                 if (a.length == 4 && a == b) { p.set { putString("lk_pin", LockOverlay.hash(a)) }; pinDialog = false; Toast.makeText(ctx, "Code enregistré ✔", Toast.LENGTH_SHORT).show() }
                 else Toast.makeText(ctx, "Les deux codes doivent être identiques (4 chiffres)", Toast.LENGTH_SHORT).show() }) { Text("Enregistrer") } },
             dismissButton = { TextButton({ pinDialog = false }) { Text("Annuler") } })
+    }
+}
+
+
+/* ---------------- Automatic troubleshooting ---------------- */
+data class Finding(val ok: Boolean, val title: String, val detail: String, val fix: String? = null, val action: (() -> Unit)? = null)
+
+@Composable
+fun RepairPage(act: MainActivity) {
+    val ctx = LocalContext.current
+    val sc = LocalSC.current
+    val p = remember { niaPrefs(ctx) }
+    var r by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1500); r++ } }
+    val version = remember { try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Throwable) { "?" } }
+    val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE)
+    fun ts(v: Long) = if (v == 0L) "jamais" else fmt.format(java.util.Date(v))
+    val f = remember(r) {
+        val on = p.getBoolean("lockscreen", false)
+        val overlay = canOverlay(ctx)
+        val notif = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
+        val batt = try { ctx.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) } catch (_: Throwable) { false }
+        val off = p.getLong("dg_off", 0L); val shown = p.getLong("dg_shown", 0L); val act0 = p.getLong("dg_act", 0L); val block = p.getLong("dg_block", 0L)
+        val secure = try { ctx.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure } catch (_: Throwable) { false }
+        val mode = p.getInt("lk_mode", 0)
+        buildList {
+            add(Finding(overlay, "Autorisation « par-dessus les autres apps »", if (overlay) "Accordée" else "Manquante : sans elle, Nia ne peut rien afficher quand l'écran se rallume.", "Autoriser") {
+                safeStart(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}"))) })
+            add(Finding(on, "Écran verrouillé Nia activé", if (on) "Oui" else "Non : il est désactivé (la mise à jour iOS a tout remis à zéro).", "Activer") {
+                if (canOverlay(ctx)) { p.edit().putBoolean("lockscreen", true).apply(); NiaLock.start(ctx) } else Toast.makeText(ctx, "Accorde d'abord l'autorisation du dessus", Toast.LENGTH_SHORT).show() })
+            add(Finding(LockOverlayService.running, "Service Nia en marche", if (LockOverlayService.running) "Oui" else "Non : ColorOS l'a arrêté ou il n'a jamais démarré.", "Démarrer") { NiaLock.start(ctx) })
+            add(Finding(batt, "Batterie sans restriction", if (batt) "Oui" else "Non : ColorOS peut couper Nia quand l'écran est éteint.", "Corriger") {
+                @Suppress("BatteryLife") safeStart(ctx, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}"))) })
+            add(Finding(notif, "Notifications de Nia", if (notif) "Autorisées" else "Bloquées : la méthode de secours (plein écran) ne peut pas marcher.", "Autoriser") {
+                if (Build.VERSION.SDK_INT >= 33) act.askPerm(Manifest.permission.POST_NOTIFICATIONS)
+                else safeStart(ctx, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)) })
+            add(Finding(off != 0L, "Écran éteint détecté par Nia", if (off != 0L) "Dernière fois : ${ts(off)}" else "Jamais : éteins puis rallume l'écran une fois, puis reviens ici."))
+            if (off != 0L) add(Finding(shown >= off, "Écran Nia affiché après l'extinction", if (shown >= off) "Oui (${ts(shown)}, ${p.getString("dg_how", "")})"
+                else "Non : ColorOS a bloqué l'affichage.", if (shown < off && mode == 0) "Utiliser « Remplacer Oppo »" else null) { p.edit().putInt("lk_mode", 1).apply(); NiaState.bump() })
+            if (block != 0L && mode == 0) add(Finding(false, "Blocage ColorOS détecté", "À ${ts(block)}, ColorOS a empêché l'ouverture ; Nia a utilisé sa fenêtre de secours. Pour corriger : Paramètres › Applications › Nia Launcher › Autorisations › Autres autorisations › « Fenêtres pop-up » et « Afficher sur l'écran de verrouillage ».", "Ouvrir"
+            ) { openColorOs(ctx, listOf("com.coloros.safecenter" to "com.coloros.safecenter.permission.floatwindow.FloatWindowListActivity", "com.oplus.safecenter" to "com.oplus.safecenter.permission.floatwindow.FloatWindowListActivity")) })
+            if (secure && (mode == 1 || block != 0L)) add(Finding(false, "Le code d'Oppo s'affiche avant Nia",
+                "Ton téléphone a un code/empreinte Oppo : l'écran d'Oppo passe devant la fenêtre Nia. Pour voir directement Nia, règle le verrouillage d'Oppo sur « Glisser » ou « Aucun » (et crée un code Nia dans Écran verrouillé si tu veux).", "Ouvrir les réglages") {
+                safeStart(ctx, Intent(Settings.ACTION_SECURITY_SETTINGS)) })
+            p.getString("crash", null)?.let { add(Finding(false, "Plantage enregistré", it.take(300), "Effacer") { p.edit().remove("crash").apply() }) }
+            p.getString("dg_err", null)?.let { add(Finding(false, "Erreur d'affichage", it, "Effacer") { p.edit().remove("dg_err").apply() }) }
+        }
+    }
+    val bad = f.count { !it.ok }
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (bad == 0) Color(0x3334C759) else Color(0x33FF3B30)).padding(14.dp)) {
+        Column {
+            Text(if (bad == 0) "✅ Aucun blocage détecté" else "⚠ $bad problème(s) trouvé(s)", color = sc.text, fontFamily = SF, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text("Version installée : Nia $version", color = sc.sub, fontFamily = SF, fontSize = 13.sp)
+            Text("Touche les boutons bleus dans l'ordre, puis éteins et rallume l'écran pour vérifier.", color = sc.sub, fontFamily = SF, fontSize = 13.sp)
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Group {
+        f.forEachIndexed { i, x ->
+            if (i > 0) Sep(false)
+            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.Top) {
+                Text(if (x.ok) "✅" else "❌", fontSize = 18.sp)
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(x.title, color = sc.text, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(x.detail, color = sc.sub, fontFamily = SF, fontSize = 13.sp)
+                }
+                if (!x.ok && x.fix != null && x.action != null) Text(x.fix, color = Color.White, fontFamily = SF, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(50)).background(IOS.blue).clickable { x.action.invoke(); r++ }.padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Group {
+        Cell("Copier le rapport (à coller dans la conversation)", "📋", IOS.gray) {
+            val txt = "Nia $version · Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL}\n" + f.joinToString("\n") { (if (it.ok) "OK  " else "KO  ") + it.title + " — " + it.detail }
+            (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Nia", txt))
+            Toast.makeText(ctx, "Rapport copié ✔", Toast.LENGTH_SHORT).show()
+        }
     }
 }

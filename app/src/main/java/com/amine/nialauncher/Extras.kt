@@ -83,8 +83,17 @@ class LockOverlayService : Service() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    niaPrefs(c).edit().putLong("dg_off", System.currentTimeMillis()).apply()
-                    if (LockOverlay.mode(c) == 1) LockOverlay.show(c) else { NiaLock.show(c); NiaLock.showViaNotification(c) }
+                    val off = System.currentTimeMillis()
+                    val secure = try { c.getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure } catch (_: Throwable) { false }
+                    niaPrefs(c).edit().putLong("dg_off", off).putBoolean("dg_secure", secure).apply()
+                    if (LockOverlay.mode(c) == 1) LockOverlay.show(c) else {
+                        NiaLock.show(c); NiaLock.showViaNotification(c)
+                        // Automatic fallback: if ColorOS blocked the lock activity, draw Nia's own lock window instead.
+                        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                            val p = niaPrefs(c)
+                            if (p.getLong("dg_act", 0L) < off) { p.edit().putLong("dg_block", System.currentTimeMillis()).apply(); LockOverlay.show(c) }
+                        }, 2500)
+                    }
                 }
                 Intent.ACTION_SCREEN_ON -> if (niaPrefs(c).getBoolean("lockscreen", false)) {
                     if (LockOverlay.mode(c) == 1) LockOverlay.show(c) else NiaLock.show(c)
