@@ -3,6 +3,13 @@
 package com.amine.nialauncher
 
 import android.app.WallpaperManager
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -95,12 +102,68 @@ val WALLS = listOf(
 
 class MainActivity : ComponentActivity() {
     private val reload = mutableIntStateOf(0)
+    lateinit var host: AppWidgetHost
+    val widgetIds = mutableStateListOf<Int>()
+    private var pendingId = -1
+    private val REQ_CONFIG = 77
+    private val prefs by lazy { getSharedPreferences("nia", Context.MODE_PRIVATE) }
+    private val bindLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK) configureOrAdd(pendingId) else try { host.deleteAppWidgetId(pendingId) } catch (_: Throwable) {}
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try { enableEdgeToEdge() } catch (_: Throwable) {}
-        setContent { Launcher(reload.intValue) }
+        host = AppWidgetHost(applicationContext, 1024)
+        widgetIds.addAll(prefs.getString("widgets", "")!!.split(",").mapNotNull { it.toIntOrNull() })
+        setContent { Launcher(reload.intValue, this) }
     }
-    override fun onResume() { super.onResume(); reload.intValue++ }
+    override fun onStart() { super.onStart(); try { host.startListening() } catch (_: Throwable) {} }
+    override fun onStop() { super.onStop(); try { host.stopListening() } catch (_: Throwable) {} }
+    override fun onResume() {
+        super.onResume(); reload.intValue++
+        if (NiaLock.enabled(this)) NiaLock.start(this)
+    }
+
+    private fun saveWidgets() = prefs.edit().putString("widgets", widgetIds.joinToString(",")).apply()
+    fun addWidget(p: AppWidgetProviderInfo) {
+        try {
+            val id = host.allocateAppWidgetId(); pendingId = id
+            if (AppWidgetManager.getInstance(this).bindAppWidgetIdIfAllowed(id, p.provider)) configureOrAdd(id)
+            else bindLauncher.launch(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, p.provider))
+        } catch (_: Throwable) { Toast.makeText(this, "Impossible d'ajouter ce widget", Toast.LENGTH_SHORT).show() }
+    }
+    private fun configureOrAdd(id: Int) {
+        val info = try { AppWidgetManager.getInstance(this).getAppWidgetInfo(id) } catch (_: Throwable) { null }
+        if (info?.configure != null) {
+            pendingId = id
+            try { host.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_CONFIG, null) } catch (_: Throwable) { commit(id) }
+        } else commit(id)
+    }
+    @Deprecated("") @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQ_CONFIG) { if (resultCode == RESULT_OK) commit(pendingId) else try { host.deleteAppWidgetId(pendingId) } catch (_: Throwable) {} }
+        else super.onActivityResult(requestCode, resultCode, data)
+    }
+    private fun commit(id: Int) { if (id !in widgetIds) widgetIds.add(id); saveWidgets() }
+    fun removeWidget(id: Int) { try { host.deleteAppWidgetId(id) } catch (_: Throwable) {}; widgetIds.remove(id); prefs.edit().remove("wh_$id").apply(); saveWidgets() }
+    fun moveWidgetUp(id: Int) { val i = widgetIds.indexOf(id); if (i > 0) { widgetIds.removeAt(i); widgetIds.add(i - 1, id); saveWidgets() } }
+    fun askNotifPermission() { if (Build.VERSION.SDK_INT >= 33) ActivityCompat.requestPermissions(this, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 5) }
+}
+
+@Composable
+fun WidgetView(host: AppWidgetHost, id: Int, heightDp: Int) {
+    val ctx = LocalContext.current
+    val info = remember(id) { try { AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id) } catch (_: Throwable) { null } } ?: return
+    AndroidView(factory = { c -> host.createView(c, id, info).apply { setAppWidget(id, info) } },
+        modifier = Modifier.fillMaxWidth().padding(end = 12.dp, bottom = 12.dp).height(heightDp.dp).clip(RoundedCornerShape(16.dp)))
+}
+
+fun defaultWidgetHeight(ctx: Context, id: Int): Int {
+    val info = try { AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id) } catch (_: Throwable) { null }
+    val d = ctx.resources.displayMetrics.density
+    return ((info?.minHeight ?: 300) / d).toInt().coerceIn(80, 500)
 }
 
 fun Drawable.toBmp(size: Int = 96): ImageBitmap? = try {
@@ -108,13 +171,19 @@ fun Drawable.toBmp(size: Int = 96): ImageBitmap? = try {
     val c = Canvas(b); setBounds(0, 0, size, size); draw(c); b.asImageBitmap()
 } catch (_: Throwable) { null }
 
-fun loadApps(ctx: Context): List<App> {
+fun loadApps(ctx: Context, pack: String?): List<App> {
     val la = ctx.getSystemService(LauncherApps::class.java) ?: return emptyList()
+    val prefs = ctx.getSharedPreferences("nia", Context.MODE_PRIVATE)
+    val ip = if (pack.isNullOrEmpty()) null else IconPack.load(ctx, pack)
     return la.getActivityList(null, Process.myUserHandle()).mapNotNull {
         try {
             if (it.componentName.packageName == ctx.packageName) null
-            else App(it.label?.toString() ?: it.componentName.packageName, it.componentName.packageName, it.componentName.className,
-                try { it.getIcon(0)?.toBmp() } catch (_: Throwable) { null })
+            else {
+                val key = "${it.componentName.packageName}/${it.componentName.className}"
+                val label = prefs.getString("rn_$key", null) ?: it.label?.toString() ?: it.componentName.packageName
+                val dr = ip?.icon(it.componentName) ?: try { it.getIcon(0) } catch (_: Throwable) { null }
+                App(label, it.componentName.packageName, it.componentName.className, dr?.toBmp())
+            }
         } catch (_: Throwable) { null }
     }.distinctBy { it.key }.sortedBy { it.label.lowercase(Locale.ROOT) }
 }
@@ -159,7 +228,7 @@ fun wordTime(d: Date): String {
 }
 
 @Composable
-fun Launcher(reloadKey: Int) {
+fun Launcher(reloadKey: Int, act: MainActivity) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("nia", Context.MODE_PRIVATE) }
     var apps by remember { mutableStateOf(emptyList<App>()) }
@@ -174,15 +243,21 @@ fun Launcher(reloadKey: Int) {
     var settings by remember { mutableStateOf(false) }
     var menuApp by remember { mutableStateOf<App?>(null) }
     var crash by remember { mutableStateOf(prefs.getString("crash", null)) }
+    var iconPack by remember { mutableStateOf(prefs.getString("iconpack", "") ?: "") }
+    var iconSize by remember { mutableIntStateOf(prefs.getInt("iconsize", 32)) }
+    var hidden by remember { mutableStateOf(prefs.getStringSet("hidden", emptySet())!!.toSet()) }
+    var renameApp by remember { mutableStateOf<App?>(null) }
+    var relabel by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val th = THEMES[themeI]; val font = FONTS[fontI].second
 
-    LaunchedEffect(reloadKey) {
+    LaunchedEffect(reloadKey, iconPack, relabel) {
         query = ""; searching = false; menuApp = null
-        apps = withContext(Dispatchers.IO) { try { loadApps(ctx) } catch (_: Throwable) { emptyList() } }
+        apps = withContext(Dispatchers.IO) { try { loadApps(ctx, iconPack) } catch (_: Throwable) { emptyList() } }
         try { listState.scrollToItem(0) } catch (_: Throwable) {}
     }
+    fun saveHidden(s: Set<String>) { hidden = s; prefs.edit().putStringSet("hidden", HashSet(s)).apply() }
     fun saveFavs(l: List<String>) { favs = l; prefs.edit().putString("favs", l.joinToString("|")).apply() }
     fun lockNow() {
         if (!LockService.lock()) {
@@ -194,11 +269,13 @@ fun Launcher(reloadKey: Int) {
     BackHandler { if (settings) settings = false else { query = ""; searching = false; scope.launch { try { listState.animateScrollToItem(0) } catch (_: Throwable) {} } } }
 
     MaterialTheme(colorScheme = if (themeI == 7) lightColorScheme(primary = th.accent) else darkColorScheme(primary = th.accent)) {
+        val visible = apps.filter { it.key !in hidden }
         val favApps = favs.mapNotNull { k -> apps.find { it.key == k } }
-        val shown = if (query.isBlank()) apps else apps.filter { it.label.contains(query, true) }
+        val shown = if (query.isBlank()) visible else visible.filter { it.label.contains(query, true) }
         val grouped = shown.groupBy { letterOf(it.label) }
         val letters = grouped.keys.toList()
-        val headerCount = if (query.isBlank()) 2 + favApps.size else 1
+        val wids = act.widgetIds.toList()
+        val headerCount = if (query.isBlank()) 2 + wids.size + favApps.size else 1
         val letterIndex = HashMap<String, Int>().also { m -> var i = headerCount; grouped.forEach { (l, list) -> m[l] = i; i += 1 + list.size } }
 
         Box(Modifier.fillMaxSize().background(th.overlay)) {
@@ -211,12 +288,13 @@ fun Launcher(reloadKey: Int) {
                         ) { ClockView(clockI, th, font) }
                     }
                     if (query.isBlank()) {
+                        items(wids, key = { "w$it" }) { id -> WidgetView(act.host, id, prefs.getInt("wh_$id", defaultWidgetHeight(ctx, id))) }
                         item(key = "favtitle") { Text(if (favApps.isEmpty()) "Appui long sur une app → ★ Favori" else "FAVORIS", color = th.text.copy(alpha = .6f), fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
-                        items(favApps, key = { "f" + it.key }) { a -> AppRow(a, true, showIcons, th, font, { launch(ctx, a) }, { menuApp = a }) }
+                        items(favApps, key = { "f" + it.key }) { a -> AppRow(a, true, showIcons, iconSize, th, font, { launch(ctx, a) }, { menuApp = a }) }
                     }
                     grouped.forEach { (l, list) ->
                         item(key = "h$l") { Text(l, color = th.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) }
-                        items(list, key = { "a" + it.key }) { a -> AppRow(a, false, showIcons, th, font, { launch(ctx, a) }, { menuApp = a }) }
+                        items(list, key = { "a" + it.key }) { a -> AppRow(a, false, showIcons, iconSize, th, font, { launch(ctx, a) }, { menuApp = a }) }
                     }
                 }
                 AlphabetBar(letters, th) { l -> letterIndex[l]?.let { idx -> scope.launch { try { listState.scrollToItem(idx) } catch (_: Throwable) {} } } }
@@ -248,10 +326,22 @@ fun Launcher(reloadKey: Int) {
                             TextButton({ saveFavs(if (isFav) favs - a.key else favs + a.key); menuApp = null }) { Text(if (isFav) "☆ Retirer des favoris" else "★ Ajouter aux favoris") }
                             if (isFav && favs.indexOf(a.key) > 0) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i - 1); saveFavs(l); menuApp = null }) { Text("↑ Monter") }
                             if (isFav && favs.indexOf(a.key) < favs.size - 1) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i + 1); saveFavs(l); menuApp = null }) { Text("↓ Descendre") }
+                            TextButton({ renameApp = a; menuApp = null }) { Text("✏ Renommer") }
+                            TextButton({ saveHidden(hidden + a.key); menuApp = null }) { Text("🙈 Cacher l'app") }
                             TextButton({ safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("ⓘ Infos de l'app") }
                             TextButton({ safeStart(ctx, Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("🗑 Désinstaller") }
                         }
                     })
+            }
+
+            renameApp?.let { a ->
+                var txt by remember(a.key) { mutableStateOf(a.label) }
+                AlertDialog(onDismissRequest = { renameApp = null }, title = { Text("Renommer") },
+                    text = { TextField(txt, { txt = it }, singleLine = true) },
+                    confirmButton = { TextButton({
+                        prefs.edit().apply { if (txt.isBlank()) remove("rn_${a.key}") else putString("rn_${a.key}", txt.trim()) }.apply()
+                        renameApp = null; relabel++ }) { Text("OK") } },
+                    dismissButton = { TextButton({ prefs.edit().remove("rn_${a.key}").apply(); renameApp = null; relabel++ }) { Text("Nom d'origine") } })
             }
 
             crash?.let { c ->
@@ -268,7 +358,11 @@ fun Launcher(reloadKey: Int) {
                 onIcons = { showIcons = it; prefs.edit().putBoolean("icons", it).apply() },
                 onDbl = { dblLock = it; prefs.edit().putBoolean("dbllock", it).apply() },
                 onLockNow = { lockNow() },
-                onClose = { settings = false })
+                onClose = { settings = false },
+                act = act, apps = apps,
+                iconPack = iconPack, onIconPack = { iconPack = it; prefs.edit().putString("iconpack", it).apply() },
+                iconSize = iconSize, onIconSize = { iconSize = it; prefs.edit().putInt("iconsize", it).apply() },
+                hidden = hidden, onUnhide = { saveHidden(hidden - it) })
         }
     }
 }
@@ -335,13 +429,13 @@ fun AnalogClock(now: Date, th: NiaTheme) {
 }
 
 @Composable
-fun AppRow(a: App, big: Boolean, icons: Boolean, th: NiaTheme, font: FontFamily, onClick: () -> Unit, onLong: () -> Unit) {
+fun AppRow(a: App, big: Boolean, icons: Boolean, sz: Int, th: NiaTheme, font: FontFamily, onClick: () -> Unit, onLong: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onLong)
         .padding(vertical = if (big) 10.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icons) {
             val ic = a.icon
-            if (ic != null) Image(ic, null, Modifier.size(if (big) 40.dp else 32.dp))
-            else Box(Modifier.size(32.dp).clip(CircleShape).background(th.accent.copy(alpha = .4f)))
+            if (ic != null) Image(ic, null, Modifier.size(if (big) (sz + 8).dp else sz.dp))
+            else Box(Modifier.size(sz.dp).clip(CircleShape).background(th.accent.copy(alpha = .4f)))
             Spacer(Modifier.width(16.dp))
         }
         Text(a.label, color = th.text, fontSize = if (big) 20.sp else 16.sp, maxLines = 1, fontFamily = font)
@@ -390,8 +484,28 @@ fun ActionRow(label: String, onClick: () -> Unit) {
 @Composable
 fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Boolean, dbl: Boolean,
                    onTheme: (Int) -> Unit, onClock: (Int) -> Unit, onFont: (Int) -> Unit, onIcons: (Boolean) -> Unit, onDbl: (Boolean) -> Unit,
-                   onLockNow: () -> Unit, onClose: () -> Unit) {
+                   onLockNow: () -> Unit, onClose: () -> Unit,
+                   act: MainActivity, apps: List<App>,
+                   iconPack: String, onIconPack: (String) -> Unit, iconSize: Int, onIconSize: (Int) -> Unit,
+                   hidden: Set<String>, onUnhide: (String) -> Unit) {
     val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("nia", Context.MODE_PRIVATE) }
+    var picker by remember { mutableStateOf(false) }
+    var whTick by remember { mutableIntStateOf(0) }
+    val packs = remember { IconPack.list(ctx) }
+    var lockOn by remember { mutableStateOf(prefs.getBoolean("lockscreen", false)) }
+    var lockClock by remember { mutableIntStateOf(prefs.getInt("lockclock", 1)) }
+    var lockBat by remember { mutableStateOf(prefs.getBoolean("lockbat", true)) }
+    var lockAlarm by remember { mutableStateOf(prefs.getBoolean("lockalarm", true)) }
+    var lockMsg by remember { mutableStateOf(prefs.getString("lockmsg", "") ?: "") }
+    fun setLock(on: Boolean) {
+        if (on && !canOverlay(ctx)) {
+            Toast.makeText(ctx, "Autorise « Afficher par-dessus les autres apps » pour Nia, puis réactive", Toast.LENGTH_LONG).show()
+            safeStart(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))); return
+        }
+        lockOn = on; prefs.edit().putBoolean("lockscreen", on).apply()
+        if (on) { act.askNotifPermission(); NiaLock.start(ctx); Toast.makeText(ctx, "Écran de verrouillage Nia activé ✔", Toast.LENGTH_SHORT).show() } else NiaLock.stop(ctx)
+    }
     val scope = rememberCoroutineScope()
     var wallTarget by remember { mutableIntStateOf(3) } // 1 accueil, 2 verrouillage, 3 les deux
     var busy by remember { mutableStateOf(false) }
@@ -411,6 +525,30 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Réglages", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClose) { Text("Fermer ✕") }
+            }
+
+            if (picker) {
+                val providers = remember {
+                    try { AppWidgetManager.getInstance(ctx).installedProviders.sortedBy { it.loadLabel(ctx.packageManager).lowercase() } } catch (_: Throwable) { emptyList() }
+                }
+                AlertDialog(onDismissRequest = { picker = false }, title = { Text("Choisir un widget") }, confirmButton = {},
+                    dismissButton = { TextButton({ picker = false }) { Text("Annuler") } },
+                    text = {
+                        LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                            items(providers) { p ->
+                                val appName = remember(p) { try { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(p.provider.packageName, 0)).toString() } catch (_: Throwable) { p.provider.packageName } }
+                                val ic = remember(p) { try { p.loadIcon(ctx, 0)?.toBmp(72) } catch (_: Throwable) { null } }
+                                Row(Modifier.fillMaxWidth().clickable { picker = false; act.addWidget(p) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (ic != null) Image(ic, null, Modifier.size(36.dp)) else Spacer(Modifier.size(36.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(p.loadLabel(ctx.packageManager), fontSize = 15.sp, maxLines = 1)
+                                        Text(appName, fontSize = 12.sp, color = Color.Gray, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    })
             }
 
             Section("ESSENTIEL", th)
@@ -434,7 +572,37 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
                     }
                 }
             }
+            Section("WIDGETS", th)
+            ActionRow("➕ Ajouter un widget (météo, agenda, musique, horloge…)") { picker = true }
+            key(whTick) {
+                act.widgetIds.toList().forEach { id ->
+                    val info = remember(id) { try { AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id) } catch (_: Throwable) { null } }
+                    val h = prefs.getInt("wh_$id", defaultWidgetHeight(ctx, id))
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x22FFFFFF)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(info?.loadLabel(ctx.packageManager) ?: "Widget", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                        TextButton({ act.moveWidgetUp(id) }) { Text("↑") }
+                        TextButton({ prefs.edit().putInt("wh_$id", (h - 40).coerceAtLeast(60)).apply(); whTick++ }) { Text("−") }
+                        TextButton({ prefs.edit().putInt("wh_$id", (h + 40).coerceAtMost(700)).apply(); whTick++ }) { Text("+") }
+                        TextButton({ act.removeWidget(id) }) { Text("🗑") }
+                    }
+                }
+            }
+
+            Section("ICÔNES", th)
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Afficher les icônes", color = Color.White, modifier = Modifier.weight(1f)); Switch(icons, onIcons) }
+            Text("Taille", color = Color(0xFFBBBBBB), fontSize = 13.sp)
+            FlowRow { listOf("Petites" to 26, "Moyennes" to 32, "Grandes" to 40, "Très grandes" to 48).forEach { (n, v) -> Chip(n, iconSize == v, th) { onIconSize(v) } } }
+            Text("Pack d'icônes", color = Color(0xFFBBBBBB), fontSize = 13.sp)
+            FlowRow {
+                Chip("Icônes d'origine", iconPack.isEmpty(), th) { onIconPack("") }
+                packs.forEach { (pkg, label) -> Chip(label, iconPack == pkg, th) { onIconPack(pkg) } }
+            }
+            if (packs.isEmpty()) Text("Aucun pack installé. Installe-en un depuis le Play Store (ex. « Arcticons », « Lawnicons », « Delta », « Whicons »), il apparaîtra ici.", color = Color(0xFF999999), fontSize = 12.sp)
+            if (hidden.isNotEmpty()) {
+                Text("Apps cachées (touche pour réafficher)", color = Color(0xFFBBBBBB), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                FlowRow { hidden.forEach { k -> Chip("👁 " + (apps.find { it.key == k }?.label ?: k.substringBefore("/")), false, th) { onUnhide(k) } } }
+            }
+            Text("Astuce : appui long sur une app → Renommer / Cacher.", color = Color(0xFF999999), fontSize = 12.sp)
 
             Section("FOND D'ÉCRAN", th)
             Text("Appliquer sur :", color = Color(0xFFBBBBBB), fontSize = 13.sp)
@@ -456,7 +624,19 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
             ActionRow("🖼 Choisir une photo de la galerie") { safeStart(ctx, Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Fond d'écran")) }
             ActionRow("✨ Fonds d'écran animés (live)") { safeStart(ctx, Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
 
-            Section("ÉCRAN DE VERROUILLAGE", th)
+            Section("ÉCRAN DE VERROUILLAGE NIA", th)
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Activer mon écran de verrouillage", color = Color.White, modifier = Modifier.weight(1f)); Switch(lockOn, { setLock(it) }) }
+            Text("Horloge de l'écran verrouillé", color = Color(0xFFBBBBBB), fontSize = 13.sp)
+            FlowRow { CLOCKS.forEachIndexed { i, n -> Chip(n, i == lockClock, th) { lockClock = i; prefs.edit().putInt("lockclock", i).apply() } } }
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Afficher la batterie", color = Color.White, modifier = Modifier.weight(1f)); Switch(lockBat, { lockBat = it; prefs.edit().putBoolean("lockbat", it).apply() }) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Afficher le prochain réveil", color = Color.White, modifier = Modifier.weight(1f)); Switch(lockAlarm, { lockAlarm = it; prefs.edit().putBoolean("lockalarm", it).apply() }) }
+            TextField(lockMsg, { lockMsg = it; prefs.edit().putString("lockmsg", it).apply() }, singleLine = true,
+                placeholder = { Text("Message personnel (ex. « Si trouvé : 2x xxx xxx »)") }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+            ActionRow("👁 Aperçu de l'écran de verrouillage") { NiaLock.show(ctx) }
+            Text("Le thème, la police et le fond « Verrouillage » choisis plus haut s'appliquent aussi. Ton code / empreinte reste demandé après le glissement.",
+                color = Color(0xFF999999), fontSize = 12.sp)
+
+            Section("VERROUILLAGE & SÉCURITÉ", th)
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Double-tap sur l'horloge = verrouiller", color = Color.White, modifier = Modifier.weight(1f)); Switch(dbl, onDbl) }
             ActionRow("1️⃣ Activer le service (Accessibilité → Nia Launcher – Verrouillage)") { safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             ActionRow("🔒 Tester : verrouiller maintenant") { onLockNow() }
