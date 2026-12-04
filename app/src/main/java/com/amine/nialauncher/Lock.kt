@@ -18,6 +18,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -92,7 +93,7 @@ fun IosLock(onUnlock: ((() -> Unit)?) -> Unit, onCustomize: () -> Unit = {}) {
 
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
         detectVerticalDragGestures(onDragEnd = { if (drag < -140f) onUnlock(null); drag = 0f }) { _, d -> drag += d }
-    }.pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures(onLongPress = { onCustomize() }) }) {
+    }.pointerInput(Unit) { detectTapGestures(onLongPress = { onCustomize() }) }) {
         wall?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = align) }
         if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x55000000), Color.Transparent, Color.Transparent, Color(0x66000000)))))
