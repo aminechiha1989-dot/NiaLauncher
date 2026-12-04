@@ -717,7 +717,8 @@ fun LockModeAndDiag() {
     }
     Header("Diagnostic")
     val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE)
-    fun ts(k: String) = remember(r) { p.getLong(k, 0L) }.let { if (it == 0L) "jamais" else fmt.format(java.util.Date(it)) }
+    val rr = r
+    fun ts(k: String): String { val v = p.getLong(k, 0L) + rr * 0; return if (v == 0L) "jamais" else fmt.format(java.util.Date(v)) }
     Group {
         Cell("Service actif", value = remember(r) { if (LockOverlayService.running) "Oui ✓" else "Non" }, chevron = false); Sep(false)
         Cell("Dernier écran éteint détecté", value = ts("dg_off"), chevron = false); Sep(false)
