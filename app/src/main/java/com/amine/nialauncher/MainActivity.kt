@@ -1,208 +1,472 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.amine.nialauncher
 
+import android.app.WallpaperManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.cos
+import kotlin.math.sin
 
-data class App(val label: String, val pkg: String, val cls: String, val icon: ImageBitmap)
+data class App(val label: String, val pkg: String, val cls: String, val icon: ImageBitmap?) { val key get() = "$pkg/$cls" }
+
+data class NiaTheme(val name: String, val accent: Color, val text: Color, val overlay: Color)
+val THEMES = listOf(
+    NiaTheme("Nuit", Color(0xFF8AB4F8), Color.White, Color(0x88000000)),
+    NiaTheme("Noir pur (AMOLED)", Color(0xFFFFFFFF), Color.White, Color(0xFF000000)),
+    NiaTheme("Transparent", Color(0xFFFFD54F), Color.White, Color(0x22000000)),
+    NiaTheme("Or", Color(0xFFFFC107), Color(0xFFFFF3D6), Color(0x99100A00)),
+    NiaTheme("Néon", Color(0xFF00E5FF), Color(0xFFE0FFFF), Color(0x99000814)),
+    NiaTheme("Rose", Color(0xFFFF80AB), Color.White, Color(0x8826001A)),
+    NiaTheme("Forêt", Color(0xFF69F0AE), Color(0xFFE8F5E9), Color(0x88001A0D)),
+    NiaTheme("Clair", Color(0xFF1565C0), Color(0xFF111111), Color(0xCCFFFFFF)),
+)
+val CLOCKS = listOf("Minimal", "Grand gras", "Avec secondes", "Analogique", "En mots", "Empilé", "Néon", "Aucune")
+val FONTS = listOf("Défaut" to FontFamily.Default, "Fin" to FontFamily.SansSerif, "Serif" to FontFamily.Serif, "Mono" to FontFamily.Monospace, "Cursive" to FontFamily.Cursive)
+data class Wall(val name: String, val colors: List<Int>, val radial: Boolean = false)
+val WALLS = listOf(
+    Wall("Minuit", listOf(0xFF0F2027.toInt(), 0xFF203A43.toInt(), 0xFF2C5364.toInt())),
+    Wall("Coucher soleil", listOf(0xFFFF512F.toInt(), 0xFFDD2476.toInt())),
+    Wall("Aurore", listOf(0xFF00C9FF.toInt(), 0xFF92FE9D.toInt())),
+    Wall("Violet", listOf(0xFF41295A.toInt(), 0xFF2F0743.toInt())),
+    Wall("Océan", listOf(0xFF2E3192.toInt(), 0xFF1BFFFF.toInt())),
+    Wall("Or noir", listOf(0xFF000000.toInt(), 0xFF434343.toInt(), 0xFFB8860B.toInt())),
+    Wall("Pêche", listOf(0xFFFFB88C.toInt(), 0xFFDE6262.toInt())),
+    Wall("Néon", listOf(0xFFFC00FF.toInt(), 0xFF00DBDE.toInt())),
+    Wall("Halo bleu", listOf(0xFF3A7BD5.toInt(), 0xFF000000.toInt()), true),
+    Wall("Halo rose", listOf(0xFFEC008C.toInt(), 0xFF120012.toInt()), true),
+    Wall("Noir AMOLED", listOf(0xFF000000.toInt(), 0xFF000000.toInt())),
+    Wall("Lavande", listOf(0xFFE0C3FC.toInt(), 0xFF8EC5FC.toInt())),
+)
 
 class MainActivity : ComponentActivity() {
     private val reload = mutableIntStateOf(0)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        setContent { MaterialTheme(colorScheme = darkColorScheme()) { Launcher(reload.intValue) } }
+        try { enableEdgeToEdge() } catch (_: Throwable) {}
+        setContent { Launcher(reload.intValue) }
     }
-
     override fun onResume() { super.onResume(); reload.intValue++ }
 }
 
-fun Drawable.toBmp(size: Int = 112): ImageBitmap {
+fun Drawable.toBmp(size: Int = 96): ImageBitmap? = try {
     val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val c = Canvas(b); setBounds(0, 0, size, size); draw(c)
-    return b.asImageBitmap()
-}
+    val c = Canvas(b); setBounds(0, 0, size, size); draw(c); b.asImageBitmap()
+} catch (_: Throwable) { null }
 
 fun loadApps(ctx: Context): List<App> {
-    val la = ctx.getSystemService(LauncherApps::class.java)
-    return la.getActivityList(null, Process.myUserHandle())
-        .filter { it.applicationInfo.packageName != ctx.packageName }
-        .map { App(it.label.toString(), it.componentName.packageName, it.componentName.className, it.getBadgedIcon(0).toBmp()) }
-        .sortedBy { it.label.lowercase(Locale.ROOT) }
+    val la = ctx.getSystemService(LauncherApps::class.java) ?: return emptyList()
+    return la.getActivityList(null, Process.myUserHandle()).mapNotNull {
+        try {
+            if (it.componentName.packageName == ctx.packageName) null
+            else App(it.label?.toString() ?: it.componentName.packageName, it.componentName.packageName, it.componentName.className,
+                try { it.getIcon(0)?.toBmp() } catch (_: Throwable) { null })
+        } catch (_: Throwable) { null }
+    }.distinctBy { it.key }.sortedBy { it.label.lowercase(Locale.ROOT) }
 }
 
-fun letterOf(s: String): String {
-    val c = s.firstOrNull()?.uppercaseChar() ?: '#'
-    return if (c in 'A'..'Z') c.toString() else "#"
-}
+fun letterOf(s: String): String { val c = s.firstOrNull()?.uppercaseChar() ?: '#'; return if (c in 'A'..'Z') c.toString() else "#" }
 
 fun launch(ctx: Context, a: App) {
     try {
-        ctx.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            .setClassName(a.pkg, a.cls).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: Exception) {}
+        ctx.getSystemService(LauncherApps::class.java)
+            .startMainActivity(ComponentName(a.pkg, a.cls), Process.myUserHandle(), null, null)
+    } catch (_: Throwable) {
+        try { ctx.packageManager.getLaunchIntentForPackage(a.pkg)?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } } catch (_: Throwable) {}
+    }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+fun safeStart(ctx: Context, i: Intent) { try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) { Toast.makeText(ctx, "Indisponible sur ce téléphone", Toast.LENGTH_SHORT).show() } }
+
+fun makeWall(ctx: Context, w: Wall): Bitmap {
+    val dm = ctx.resources.displayMetrics
+    val wd = dm.widthPixels.coerceAtLeast(720); val ht = dm.heightPixels.coerceAtLeast(1280)
+    val b = Bitmap.createBitmap(wd, ht, Bitmap.Config.ARGB_8888); val c = Canvas(b); val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.shader = if (w.radial) RadialGradient(wd * .5f, ht * .35f, ht * .7f, w.colors.toIntArray(), null, Shader.TileMode.CLAMP)
+    else LinearGradient(0f, 0f, wd.toFloat(), ht.toFloat(), w.colors.toIntArray(), null, Shader.TileMode.CLAMP)
+    c.drawRect(0f, 0f, wd.toFloat(), ht.toFloat(), p); return b
+}
+
+fun wordTime(d: Date): String {
+    val c = Calendar.getInstance().apply { time = d }
+    val n = listOf("minuit", "une", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf", "dix", "onze")
+    val five = listOf("", "cinq", "dix", "et quart", "vingt", "vingt-cinq", "et demie")
+    var h = c.get(Calendar.HOUR_OF_DAY); val r = ((c.get(Calendar.MINUTE) + 2) / 5) * 5
+    if (r > 30) h += 1
+    val x = h % 24
+    val hh = when (x) { 0 -> "minuit"; 12 -> "midi"; else -> { val k = if (x > 12) x - 12 else x; n[k] + if (k == 1) " heure" else " heures" } }
+    val mm = when {
+        r == 0 || r == 60 -> ""
+        r <= 30 -> " " + five[r / 5]
+        r == 45 -> " moins le quart"
+        else -> " moins " + five[(60 - r) / 5]
+    }
+    return "Il est\n$hh$mm"
+}
+
 @Composable
 fun Launcher(reloadKey: Int) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("nia", Context.MODE_PRIVATE) }
     var apps by remember { mutableStateOf(emptyList<App>()) }
     var favs by remember { mutableStateOf(prefs.getString("favs", "")!!.split("|").filter { it.isNotEmpty() }) }
+    var themeI by remember { mutableIntStateOf(prefs.getInt("theme", 0).coerceIn(0, THEMES.size - 1)) }
+    var clockI by remember { mutableIntStateOf(prefs.getInt("clock", 0).coerceIn(0, CLOCKS.size - 1)) }
+    var fontI by remember { mutableIntStateOf(prefs.getInt("font", 0).coerceIn(0, FONTS.size - 1)) }
+    var showIcons by remember { mutableStateOf(prefs.getBoolean("icons", true)) }
+    var dblLock by remember { mutableStateOf(prefs.getBoolean("dbllock", true)) }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     var menuApp by remember { mutableStateOf<App?>(null) }
+    var crash by remember { mutableStateOf(prefs.getString("crash", null)) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val th = THEMES[themeI]; val font = FONTS[fontI].second
 
     LaunchedEffect(reloadKey) {
-        apps = loadApps(ctx); query = ""; searching = false
-        listState.scrollToItem(0)
+        query = ""; searching = false; menuApp = null
+        apps = withContext(Dispatchers.IO) { try { loadApps(ctx) } catch (_: Throwable) { emptyList() } }
+        try { listState.scrollToItem(0) } catch (_: Throwable) {}
     }
     fun saveFavs(l: List<String>) { favs = l; prefs.edit().putString("favs", l.joinToString("|")).apply() }
-
-    BackHandler { query = ""; searching = false; scope.launch { listState.animateScrollToItem(0) } }
-
-    val favApps = favs.mapNotNull { k -> apps.find { it.pkg + "/" + it.cls == k } }
-    val shown = if (query.isBlank()) apps else apps.filter { it.label.contains(query, true) }
-    val grouped = shown.groupBy { letterOf(it.label) }
-    val letters = grouped.keys.toList()
-
-    // item index of each letter header (after header items)
-    val headerCount = if (query.isBlank()) 2 + favApps.size else 1
-    val letterIndex = remember(shown, favApps.size) {
-        val m = mutableMapOf<String, Int>(); var i = headerCount
-        grouped.forEach { (l, list) -> m[l] = i; i += 1 + list.size }; m
+    fun lockNow() {
+        if (!LockService.lock()) {
+            Toast.makeText(ctx, "Active « Nia Launcher – Verrouillage » dans Accessibilité", Toast.LENGTH_LONG).show()
+            safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
     }
 
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x99000000), Color(0xCC000000))))) {
-        Row(Modifier.fillMaxSize().systemBarsPadding()) {
-            LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState, contentPadding = PaddingValues(start = 24.dp, bottom = 120.dp)) {
-                item { Clock() }
-                if (query.isBlank()) {
-                    item { Text(if (favApps.isEmpty()) "Appui long sur une app → ★ Favori" else "FAVORIS", color = Color(0xFF9AA0A6), fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
-                    items(favApps, key = { "f" + it.pkg + it.cls }) { a ->
-                        AppRow(a, big = true, onClick = { launch(ctx, a) }, onLong = { menuApp = a })
+    BackHandler { if (settings) settings = false else { query = ""; searching = false; scope.launch { try { listState.animateScrollToItem(0) } catch (_: Throwable) {} } } }
+
+    MaterialTheme(colorScheme = if (themeI == 7) lightColorScheme(primary = th.accent) else darkColorScheme(primary = th.accent)) {
+        val favApps = favs.mapNotNull { k -> apps.find { it.key == k } }
+        val shown = if (query.isBlank()) apps else apps.filter { it.label.contains(query, true) }
+        val grouped = shown.groupBy { letterOf(it.label) }
+        val letters = grouped.keys.toList()
+        val headerCount = if (query.isBlank()) 2 + favApps.size else 1
+        val letterIndex = HashMap<String, Int>().also { m -> var i = headerCount; grouped.forEach { (l, list) -> m[l] = i; i += 1 + list.size } }
+
+        Box(Modifier.fillMaxSize().background(th.overlay)) {
+            Row(Modifier.fillMaxSize().systemBarsPadding()) {
+                LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState, contentPadding = PaddingValues(start = 24.dp, bottom = 120.dp)) {
+                    item(key = "clock") {
+                        Box(Modifier.fillMaxWidth()
+                            .pointerInput(dblLock) { detectTapGestures(onDoubleTap = { if (dblLock) lockNow() }, onLongPress = { settings = true }) }
+                            .pointerInput(Unit) { detectVerticalDragGestures { _, d -> if (d > 25) { if (!LockService.notifications()) expandNotif(ctx) } } }
+                        ) { ClockView(clockI, th, font) }
+                    }
+                    if (query.isBlank()) {
+                        item(key = "favtitle") { Text(if (favApps.isEmpty()) "Appui long sur une app → ★ Favori" else "FAVORIS", color = th.text.copy(alpha = .6f), fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                        items(favApps, key = { "f" + it.key }) { a -> AppRow(a, true, showIcons, th, font, { launch(ctx, a) }, { menuApp = a }) }
+                    }
+                    grouped.forEach { (l, list) ->
+                        item(key = "h$l") { Text(l, color = th.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) }
+                        items(list, key = { "a" + it.key }) { a -> AppRow(a, false, showIcons, th, font, { launch(ctx, a) }, { menuApp = a }) }
                     }
                 }
-                grouped.forEach { (l, list) ->
-                    item(key = "h$l") { Text(l, color = Color(0xFF8AB4F8), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) }
-                    items(list, key = { it.pkg + it.cls }) { a ->
-                        AppRow(a, big = false, onClick = { launch(ctx, a) }, onLong = { menuApp = a })
+                AlphabetBar(letters, th) { l -> letterIndex[l]?.let { idx -> scope.launch { try { listState.scrollToItem(idx) } catch (_: Throwable) {} } } }
+            }
+
+            Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (searching) {
+                    TextField(query, { query = it }, singleLine = true, placeholder = { Text("Rechercher une app…") },
+                        shape = RoundedCornerShape(28.dp), modifier = Modifier.weight(1f),
+                        colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
+                        keyboardActions = KeyboardActions(onGo = { shown.firstOrNull()?.let { launch(ctx, it) } }),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go))
+                } else {
+                    Surface(onClick = { searching = true }, shape = RoundedCornerShape(28.dp), color = th.text.copy(alpha = .15f)) {
+                        Text("🔍  Rechercher", color = th.text, modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Surface(onClick = { settings = true }, shape = CircleShape, color = th.text.copy(alpha = .15f)) {
+                        Text("⚙", color = th.text, fontSize = 20.sp, modifier = Modifier.padding(12.dp))
                     }
                 }
             }
-            AlphabetBar(letters) { l -> letterIndex[l]?.let { scope.launch { listState.scrollToItem(it) } } }
-        }
 
-        // Search bar
-        Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp)) {
-            if (searching) {
-                TextField(query, { query = it }, singleLine = true, placeholder = { Text("Rechercher une app…") },
-                    shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth(),
-                    colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { shown.firstOrNull()?.let { launch(ctx, it) } }),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go))
-            } else {
-                Surface(onClick = { searching = true }, shape = RoundedCornerShape(28.dp), color = Color(0x33FFFFFF)) {
-                    Text("🔍  Rechercher", color = Color.White, modifier = Modifier.padding(horizontal = 28.dp, vertical = 14.dp))
-                }
+            menuApp?.let { a ->
+                val isFav = a.key in favs
+                AlertDialog(onDismissRequest = { menuApp = null }, title = { Text(a.label) }, confirmButton = {},
+                    text = {
+                        Column {
+                            TextButton({ saveFavs(if (isFav) favs - a.key else favs + a.key); menuApp = null }) { Text(if (isFav) "☆ Retirer des favoris" else "★ Ajouter aux favoris") }
+                            if (isFav && favs.indexOf(a.key) > 0) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i - 1); saveFavs(l); menuApp = null }) { Text("↑ Monter") }
+                            if (isFav && favs.indexOf(a.key) < favs.size - 1) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i + 1); saveFavs(l); menuApp = null }) { Text("↓ Descendre") }
+                            TextButton({ safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("ⓘ Infos de l'app") }
+                            TextButton({ safeStart(ctx, Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("🗑 Désinstaller") }
+                        }
+                    })
             }
-        }
 
-        menuApp?.let { a ->
-            val key = a.pkg + "/" + a.cls; val isFav = key in favs
-            AlertDialog(onDismissRequest = { menuApp = null }, title = { Text(a.label) },
-                text = {
-                    Column {
-                        TextButton({ saveFavs(if (isFav) favs - key else favs + key); menuApp = null }) { Text(if (isFav) "☆ Retirer des favoris" else "★ Ajouter aux favoris") }
-                        if (isFav && favs.indexOf(key) > 0) TextButton({
-                            val l = favs.toMutableList(); val i = l.indexOf(key); Collections.swap(l, i, i - 1); saveFavs(l); menuApp = null
-                        }) { Text("↑ Monter dans les favoris") }
-                        TextButton({ ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("ⓘ Infos de l'app") }
-                        TextButton({ ctx.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("🗑 Désinstaller") }
-                    }
-                }, confirmButton = {})
+            crash?.let { c ->
+                AlertDialog(onDismissRequest = { crash = null; prefs.edit().remove("crash").apply() }, title = { Text("Erreur précédente") },
+                    text = { Text(c.take(1500), fontSize = 10.sp, modifier = Modifier.verticalScroll(rememberScrollState())) },
+                    confirmButton = { TextButton({ crash = null; prefs.edit().remove("crash").apply() }) { Text("OK") } })
+            }
+
+            if (settings) SettingsScreen(
+                th, themeI, clockI, fontI, showIcons, dblLock,
+                onTheme = { themeI = it; prefs.edit().putInt("theme", it).apply() },
+                onClock = { clockI = it; prefs.edit().putInt("clock", it).apply() },
+                onFont = { fontI = it; prefs.edit().putInt("font", it).apply() },
+                onIcons = { showIcons = it; prefs.edit().putBoolean("icons", it).apply() },
+                onDbl = { dblLock = it; prefs.edit().putBoolean("dbllock", it).apply() },
+                onLockNow = { lockNow() },
+                onClose = { settings = false })
         }
     }
 }
 
+fun expandNotif(ctx: Context) {
+    try { val sb = ctx.getSystemService("statusbar"); Class.forName("android.app.StatusBarManager").getMethod("expandNotificationsPanel").invoke(sb) } catch (_: Throwable) {}
+}
+
 @Composable
-fun Clock() {
+fun ClockView(style: Int, th: NiaTheme, font: FontFamily) {
     var now by remember { mutableStateOf(Date()) }
     LaunchedEffect(Unit) { while (true) { now = Date(); delay(1000) } }
+    fun f(p: String) = SimpleDateFormat(p, Locale.FRANCE).format(now)
+    val date = f("EEEE d MMMM").replaceFirstChar { it.uppercase() }
+    val sub = th.text.copy(alpha = .8f)
     Column(Modifier.padding(top = 48.dp, bottom = 24.dp)) {
-        Text(SimpleDateFormat("HH:mm", Locale.FRANCE).format(now), color = Color.White, fontSize = 64.sp, fontWeight = FontWeight.Light)
-        Text(SimpleDateFormat("EEEE d MMMM", Locale.FRANCE).format(now).replaceFirstChar { it.uppercase() }, color = Color(0xFFCCCCCC), fontSize = 16.sp)
+        when (style) {
+            0 -> { Text(f("HH:mm"), color = th.text, fontSize = 64.sp, fontWeight = FontWeight.Light, fontFamily = font); Text(date, color = sub, fontSize = 16.sp, fontFamily = font) }
+            1 -> { Text(f("HH:mm"), color = th.text, fontSize = 96.sp, fontWeight = FontWeight.Black, fontFamily = font, lineHeight = 96.sp); Text(date.uppercase(), color = th.accent, fontSize = 14.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold) }
+            2 -> {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(f("HH:mm"), color = th.text, fontSize = 64.sp, fontFamily = font)
+                    Text(f(":ss"), color = th.accent, fontSize = 28.sp, fontFamily = font, modifier = Modifier.padding(bottom = 10.dp))
+                }
+                Text(date, color = sub, fontSize = 16.sp)
+            }
+            3 -> { AnalogClock(now, th); Spacer(Modifier.height(12.dp)); Text(date, color = sub, fontSize = 16.sp, fontFamily = font) }
+            4 -> { Text(wordTime(now), color = th.text, fontSize = 36.sp, lineHeight = 42.sp, fontWeight = FontWeight.Light, fontFamily = font); Text(date, color = th.accent, fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp)) }
+            5 -> {
+                Text(f("HH"), color = th.text, fontSize = 88.sp, fontWeight = FontWeight.Bold, lineHeight = 84.sp, fontFamily = font)
+                Text(f("mm"), color = th.accent, fontSize = 88.sp, fontWeight = FontWeight.Bold, lineHeight = 84.sp, fontFamily = font)
+                Text(date, color = sub, fontSize = 15.sp)
+            }
+            6 -> {
+                Text(f("HH:mm"), fontSize = 72.sp, fontFamily = FontFamily.Monospace, color = th.accent, style = TextStyle(shadow = Shadow(th.accent, Offset.Zero, 40f)))
+                Text(date, color = th.accent.copy(alpha = .8f), fontSize = 15.sp, fontFamily = FontFamily.Monospace, style = TextStyle(shadow = Shadow(th.accent, Offset.Zero, 16f)))
+            }
+            else -> Spacer(Modifier.height(8.dp))
+        }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AppRow(a: App, big: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+fun AnalogClock(now: Date, th: NiaTheme) {
+    val c = Calendar.getInstance().apply { time = now }
+    val h = c.get(Calendar.HOUR) + c.get(Calendar.MINUTE) / 60f
+    val m = c.get(Calendar.MINUTE) + c.get(Calendar.SECOND) / 60f
+    val s = c.get(Calendar.SECOND).toFloat()
+    androidx.compose.foundation.Canvas(Modifier.size(170.dp)) {
+        val r = size.minDimension / 2; val ctr = center
+        drawCircle(th.text.copy(alpha = .12f), r)
+        for (i in 0 until 12) {
+            val a = Math.toRadians(i * 30.0 - 90)
+            drawLine(th.text.copy(alpha = .6f), Offset(ctr.x + r * .85f * cos(a).toFloat(), ctr.y + r * .85f * sin(a).toFloat()),
+                Offset(ctr.x + r * .95f * cos(a).toFloat(), ctr.y + r * .95f * sin(a).toFloat()), 4f, StrokeCap.Round)
+        }
+        fun hand(v: Float, per: Float, len: Float, w: Float, col: Color) {
+            val a = Math.toRadians(v / per * 360.0 - 90)
+            drawLine(col, ctr, Offset(ctr.x + r * len * cos(a).toFloat(), ctr.y + r * len * sin(a).toFloat()), w, StrokeCap.Round)
+        }
+        hand(h, 12f, .5f, 12f, th.text); hand(m, 60f, .75f, 8f, th.text); hand(s, 60f, .85f, 3f, th.accent)
+        drawCircle(th.accent, 8f)
+    }
+}
+
+@Composable
+fun AppRow(a: App, big: Boolean, icons: Boolean, th: NiaTheme, font: FontFamily, onClick: () -> Unit, onLong: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onLong)
         .padding(vertical = if (big) 10.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Image(a.icon, null, Modifier.size(if (big) 40.dp else 32.dp))
-        Spacer(Modifier.width(16.dp))
-        Text(a.label, color = Color.White, fontSize = if (big) 20.sp else 16.sp, maxLines = 1)
+        if (icons) {
+            val ic = a.icon
+            if (ic != null) Image(ic, null, Modifier.size(if (big) 40.dp else 32.dp))
+            else Box(Modifier.size(32.dp).clip(CircleShape).background(th.accent.copy(alpha = .4f)))
+            Spacer(Modifier.width(16.dp))
+        }
+        Text(a.label, color = th.text, fontSize = if (big) 20.sp else 16.sp, maxLines = 1, fontFamily = font)
     }
 }
 
-// Niagara-style letter rail: drag your thumb along it to jump
 @Composable
-fun AlphabetBar(letters: List<String>, onLetter: (String) -> Unit) {
+fun AlphabetBar(letters: List<String>, th: NiaTheme, onLetter: (String) -> Unit) {
     var h by remember { mutableIntStateOf(1) }
     var active by remember { mutableStateOf<String?>(null) }
     fun pick(y: Float) {
-        if (letters.isEmpty()) return
+        if (letters.isEmpty() || h <= 0) return
         val i = ((y / h) * letters.size).toInt().coerceIn(0, letters.size - 1)
         if (letters[i] != active) { active = letters[i]; onLetter(letters[i]) }
     }
     Box(Modifier.width(36.dp).fillMaxHeight().padding(vertical = 140.dp)) {
         Column(Modifier.fillMaxSize().onSizeChanged { h = it.height }
-            .pointerInput(letters) { detectVerticalDragGestures(onDragStart = { pick(it.y) }, onDragEnd = { active = null }) { c, _ -> pick(c.position.y) } },
+            .pointerInput(letters) { detectVerticalDragGestures(onDragStart = { pick(it.y) }, onDragEnd = { active = null }, onDragCancel = { active = null }) { c, _ -> pick(c.position.y) } }
+            .pointerInput(letters) { detectTapGestures { pick(it.y); active = null } },
             verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
             letters.forEach { l ->
                 Text(l, fontSize = if (l == active) 18.sp else 11.sp, fontWeight = if (l == active) FontWeight.Bold else FontWeight.Normal,
-                    color = if (l == active) Color(0xFF8AB4F8) else Color(0xAAFFFFFF))
+                    color = if (l == active) th.accent else th.text.copy(alpha = .65f))
             }
+        }
+    }
+}
+
+@Composable
+fun Section(t: String, th: NiaTheme) = Text(t, color = th.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
+
+@Composable
+fun Chip(label: String, sel: Boolean, th: NiaTheme, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = if (sel) th.accent else Color(0x33FFFFFF), modifier = Modifier.padding(end = 8.dp, bottom = 8.dp)) {
+        Text(label, color = if (sel) Color.Black else Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun ActionRow(label: String, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(14.dp), color = Color(0x22FFFFFF), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Text(label, color = Color.White, modifier = Modifier.padding(16.dp))
+    }
+}
+
+@Composable
+fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Boolean, dbl: Boolean,
+                   onTheme: (Int) -> Unit, onClock: (Int) -> Unit, onFont: (Int) -> Unit, onIcons: (Boolean) -> Unit, onDbl: (Boolean) -> Unit,
+                   onLockNow: () -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var wallTarget by remember { mutableIntStateOf(3) } // 1 accueil, 2 verrouillage, 3 les deux
+    var busy by remember { mutableStateOf(false) }
+    fun setWall(w: Wall) {
+        busy = true
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                try { WallpaperManager.getInstance(ctx).setBitmap(makeWall(ctx, w), null, true, wallTarget); true } catch (_: Throwable) { false }
+            }
+            busy = false
+            Toast.makeText(ctx, if (ok) "Fond d'écran appliqué ✔" else "Échec du fond d'écran", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color(0xF2101014)).systemBarsPadding()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Réglages", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClose) { Text("Fermer ✕") }
+            }
+
+            Section("ESSENTIEL", th)
+            ActionRow("🏠 Définir Nia comme écran d'accueil par défaut") { safeStart(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }
+            ActionRow("🔋 Batterie : autoriser en arrière-plan (évite les fermetures)") { safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
+
+            Section("HORLOGE", th)
+            FlowRow { CLOCKS.forEachIndexed { i, n -> Chip(n, i == clockI, th) { onClock(i) } } }
+            Section("POLICE", th)
+            FlowRow { FONTS.forEachIndexed { i, n -> Chip(n.first, i == fontI, th) { onFont(i) } } }
+
+            Section("THÈME", th)
+            FlowRow {
+                THEMES.forEachIndexed { i, t ->
+                    Surface(onClick = { onTheme(i) }, shape = RoundedCornerShape(16.dp), color = t.overlay.copy(alpha = 1f),
+                        border = BorderStroke(if (i == themeI) 3.dp else 1.dp, if (i == themeI) t.accent else Color(0x55FFFFFF)),
+                        modifier = Modifier.padding(end = 8.dp, bottom = 8.dp)) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(14.dp).clip(CircleShape).background(t.accent)); Spacer(Modifier.width(8.dp)); Text(t.name, color = t.text, fontSize = 14.sp)
+                        }
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Afficher les icônes", color = Color.White, modifier = Modifier.weight(1f)); Switch(icons, onIcons) }
+
+            Section("FOND D'ÉCRAN", th)
+            Text("Appliquer sur :", color = Color(0xFFBBBBBB), fontSize = 13.sp)
+            FlowRow {
+                Chip("Accueil", wallTarget == 1, th) { wallTarget = 1 }
+                Chip("Verrouillage", wallTarget == 2, th) { wallTarget = 2 }
+                Chip("Les deux", wallTarget == 3, th) { wallTarget = 3 }
+            }
+            FlowRow {
+                WALLS.forEach { w ->
+                    Column(Modifier.padding(end = 10.dp, bottom = 10.dp).clickable(enabled = !busy) { setWall(w) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        val cols = w.colors.map { Color(it) }
+                        Box(Modifier.size(70.dp, 120.dp).clip(RoundedCornerShape(12.dp)).background(if (w.radial) Brush.radialGradient(cols) else Brush.linearGradient(cols)))
+                        Text(w.name, color = Color.White, fontSize = 11.sp, modifier = Modifier.width(70.dp), maxLines = 1)
+                    }
+                }
+            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            ActionRow("🖼 Choisir une photo de la galerie") { safeStart(ctx, Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Fond d'écran")) }
+            ActionRow("✨ Fonds d'écran animés (live)") { safeStart(ctx, Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
+
+            Section("ÉCRAN DE VERROUILLAGE", th)
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Double-tap sur l'horloge = verrouiller", color = Color.White, modifier = Modifier.weight(1f)); Switch(dbl, onDbl) }
+            ActionRow("1️⃣ Activer le service (Accessibilité → Nia Launcher – Verrouillage)") { safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            ActionRow("🔒 Tester : verrouiller maintenant") { onLockNow() }
+            ActionRow("🔐 Code / empreinte / visage") { safeStart(ctx, Intent(Settings.ACTION_SECURITY_SETTINGS)) }
+            ActionRow("🕒 Horloge & affichage de l'écran verrouillé (ColorOS)") {
+                val i = Intent().setClassName("com.oplus.lockscreen", "com.oplus.lockscreen.settings.LockScreenSettingsActivity")
+                try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) { safeStart(ctx, Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+            }
+            Text("Astuces : appui long sur l'horloge = réglages · glisser vers le bas sur l'horloge = notifications · choisis « Verrouillage » pour changer le fond de l'écran verrouillé.",
+                color = Color(0xFF999999), fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 60.dp))
         }
     }
 }
