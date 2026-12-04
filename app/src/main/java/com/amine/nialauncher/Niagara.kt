@@ -373,6 +373,11 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, on
     if (!usageGranted(ctx)) ActionRow("📊 Autoriser l'accès aux statistiques d'utilisation") { safeStart(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
     Hint("Appui long sur une app → « Surveiller le temps » pour l'ajouter au Usage Breaker.")
 
+    Section("SAUVEGARDE", th)
+    ActionRow("💾 Sauvegarder ma configuration (fichier)") { act.backup() }
+    ActionRow("📂 Restaurer une configuration") { act.restore() }
+    Hint("Pratique pour un nouveau téléphone : favoris, dossiers, thèmes, noms et réglages.")
+
     Section("THEME STUDIO", th)
     key(v) {
         val accent = p.getInt("ct_accent", PALETTE[0]); val light = p.getBoolean("ct_light", false); val op = p.getInt("ct_op", 55)
