@@ -82,13 +82,20 @@ class LockOverlayService : Service() {
     private val rcv = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_OFF -> { NiaLock.show(c); NiaLock.showViaNotification(c) }
-                Intent.ACTION_SCREEN_ON -> if (niaPrefs(c).getBoolean("lockscreen", false)) NiaLock.show(c)
+                Intent.ACTION_SCREEN_OFF -> {
+                    niaPrefs(c).edit().putLong("dg_off", System.currentTimeMillis()).apply()
+                    if (LockOverlay.mode(c) == 1) LockOverlay.show(c) else { NiaLock.show(c); NiaLock.showViaNotification(c) }
+                }
+                Intent.ACTION_SCREEN_ON -> if (niaPrefs(c).getBoolean("lockscreen", false)) {
+                    if (LockOverlay.mode(c) == 1) LockOverlay.show(c) else NiaLock.show(c)
+                }
             }
         }
     }
+    companion object { var running = false }
     override fun onCreate() {
         super.onCreate()
+        running = true
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("lock", "Écran verrouillé Nia", NotificationManager.IMPORTANCE_MIN))
         val n: Notification = NotificationCompat.Builder(this, "lock").setSmallIcon(android.R.drawable.ic_lock_idle_lock)
@@ -99,7 +106,7 @@ class LockOverlayService : Service() {
         ContextCompat.registerReceiver(this, rcv, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
-    override fun onDestroy() { try { unregisterReceiver(rcv) } catch (_: Throwable) {}; super.onDestroy() }
+    override fun onDestroy() { running = false; LockOverlay.hide(this); try { unregisterReceiver(rcv) } catch (_: Throwable) {}; super.onDestroy() }
     override fun onBind(intent: Intent?): IBinder? = null
 }
 

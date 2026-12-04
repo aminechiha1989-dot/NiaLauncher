@@ -55,6 +55,7 @@ class LockActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_FULLSCREEN)
         try { getSystemService(NotificationManager::class.java).cancel(8) } catch (_: Throwable) {}
+        niaPrefs(this).edit().putLong("dg_shown", System.currentTimeMillis()).putString("dg_how", "écran Nia (au-dessus d'Oppo)").apply()
         setContent { BackHandler { }; IosLock(onUnlock = { unlock(it) }, onCustomize = {
             unlock { try { startActivity(Intent(this, MainActivity::class.java).putExtra("open", "lock").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {} } }) }
     }
@@ -69,7 +70,18 @@ class LockActivity : ComponentActivity() {
 }
 
 @Composable
-fun IosLock(onUnlock: ((() -> Unit)?) -> Unit, onCustomize: () -> Unit = {}) {
+fun IosLock(onUnlock: ((() -> Unit)?) -> Unit, onCustomize: () -> Unit = {}, requirePin: Boolean = false) {
+    var askPin by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val tryUnlock: ((() -> Unit)?) -> Unit = { after -> if (requirePin) { pending = after; askPin = true } else onUnlock(after) }
+    Box {
+        IosLockFace(tryUnlock, onCustomize)
+        if (askPin) PinPad(onOk = { askPin = false; onUnlock(pending) }, onCancel = { askPin = false })
+    }
+}
+
+@Composable
+fun IosLockFace(onUnlock: ((() -> Unit)?) -> Unit, onCustomize: () -> Unit) {
     val ctx = LocalContext.current
     val p = remember { niaPrefs(ctx) }
     val font = clockFont(p.getInt("lk_font", 0))
@@ -154,4 +166,31 @@ fun setTorch(ctx: Context, on: Boolean) {
         val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } ?: return
         cm.setTorchMode(id, on)
     } catch (_: Throwable) {}
+}
+
+
+@Composable
+fun PinPad(onOk: () -> Unit, onCancel: () -> Unit) {
+    val ctx = LocalContext.current
+    var pin by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().background(Color(0xE6000000)).systemBarsPadding(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (wrong) "Code incorrect" else "Saisir le code", color = Color.White, fontFamily = SF, fontSize = 20.sp)
+            Row(Modifier.padding(vertical = 18.dp)) { repeat(4) { i -> Box(Modifier.padding(8.dp).size(14.dp).clip(CircleShape).background(if (i < pin.length) Color.White else Color(0x44FFFFFF))) } }
+            listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("", "0", "⌫")).forEach { row ->
+                Row {
+                    row.forEach { k ->
+                        Box(Modifier.padding(10.dp).size(78.dp).clip(CircleShape).background(if (k.isEmpty()) Color.Transparent else Color(0x33FFFFFF)).clickable(enabled = k.isNotEmpty()) {
+                            if (k == "⌫") pin = pin.dropLast(1) else if (pin.length < 4) {
+                                pin += k
+                                if (pin.length == 4) { if (LockOverlay.checkPin(ctx, pin)) onOk() else { wrong = true; pin = "" } }
+                            }
+                        }, contentAlignment = Alignment.Center) { Text(k, color = Color.White, fontFamily = SF, fontSize = 32.sp) }
+                    }
+                }
+            }
+            Text("Annuler", color = Color.White, fontFamily = SF, fontSize = 17.sp, modifier = Modifier.padding(top = 16.dp).clickable { onCancel() })
+        }
+    }
 }

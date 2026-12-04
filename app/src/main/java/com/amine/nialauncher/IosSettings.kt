@@ -365,10 +365,11 @@ fun LockPage(act: MainActivity) {
         }
     }
     Spacer(Modifier.height(8.dp))
-    Group { Cell("Voir en vrai", "👁", IOS.blue) { NiaLock.show(ctx) }; Sep(); Cell("Changer le fond de l'écran verrouillé", "❀", IOS.cyan) { act.pickWallpaper("lock") } }
+    Group { Cell("Voir en vrai", "👁", IOS.blue) { if (LockOverlay.mode(ctx) == 1) LockOverlay.show(ctx) else NiaLock.show(ctx) }; Sep(); Cell("Changer le fond de l'écran verrouillé", "❀", IOS.cyan) { act.pickWallpaper("lock") } }
     Footer("Astuce : sur l'écran verrouillé Nia, fais un appui long pour revenir directement ici.")
     Header("Activation")
     LockSteps(act)
+    LockModeAndDiag()
     Header("Police de l'heure")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         CLOCK_FONTS.forEachIndexed { i, (n, f) ->
@@ -690,4 +691,54 @@ fun GeneralPage(act: MainActivity) {
         text = { Text("Disposition, dossiers, widgets, fonds d'écran et réglages de Nia seront supprimés. Tes apps ne sont pas touchées.") },
         confirmButton = { TextButton({ confirm = false; act.resetAll() }) { Text("Effacer", color = IOS.red) } },
         dismissButton = { TextButton({ confirm = false }) { Text("Annuler") } })
+}
+
+
+@Composable
+fun LockModeAndDiag() {
+    val ctx = LocalContext.current
+    val sc = LocalSC.current
+    val (p, t) = rememberPrefs()
+    var r by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(1500); r++ } }
+    val mode = remember(t) { p.getInt("lk_mode", 0) }
+    var pinDialog by remember { mutableStateOf(false) }
+    Header("Comment l'afficher")
+    Segmented(listOf("Par-dessus Oppo", "Remplacer Oppo"), mode) { i -> p.set { putInt("lk_mode", i) } }
+    Footer(if (mode == 0) "Nia s'affiche au-dessus de l'écran verrouillé d'Oppo. Sur certains Oppo, ColorOS le bloque : dans ce cas choisis « Remplacer Oppo »."
+           else "Nia dessine son propre écran verrouillé, qui marche même quand ColorOS bloque l'autre méthode. Pour ne voir QUE celui de Nia, règle le verrouillage d'Oppo sur « Aucun » ou « Glisser ». Attention : le code Nia ci-dessous est plus simple et moins sûr que le code d'Oppo.")
+    if (mode == 1) {
+        Spacer(Modifier.height(8.dp))
+        Group {
+            Cell("Verrouillage d'Oppo (choisir Aucun / Glisser)", "🔐", IOS.gray) { safeStart(ctx, Intent(Settings.ACTION_SECURITY_SETTINGS)) }; Sep()
+            Cell(if (LockOverlay.hasPin(ctx)) "Changer le code Nia" else "Créer un code Nia (4 chiffres)", "🔢", IOS.blue) { pinDialog = true }
+            if (remember(t) { LockOverlay.hasPin(ctx) }) { Sep(); Cell("Supprimer le code Nia", titleColor = IOS.red, chevron = false) { p.set { remove("lk_pin") } } }
+        }
+    }
+    Header("Diagnostic")
+    val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE)
+    fun ts(k: String) = remember(r) { p.getLong(k, 0L) }.let { if (it == 0L) "jamais" else fmt.format(java.util.Date(it)) }
+    Group {
+        Cell("Service actif", value = remember(r) { if (LockOverlayService.running) "Oui ✓" else "Non" }, chevron = false); Sep(false)
+        Cell("Dernier écran éteint détecté", value = ts("dg_off"), chevron = false); Sep(false)
+        Cell("Dernier affichage de l'écran Nia", value = ts("dg_shown"), chevron = false, sub = remember(r) { p.getString("dg_how", null) })
+        remember(r) { p.getString("dg_err", null) }?.let { Sep(false); Cell("Erreur", sub = it, chevron = false) }
+    }
+    Footer("Éteins l'écran puis rallume-le, et reviens ici : si « Dernier écran éteint » change mais pas « Dernier affichage », c'est ColorOS qui bloque → choisis « Remplacer Oppo ». Si « Service actif » = Non, active l'écran verrouillé Nia et autorise la batterie sans restriction.")
+    if (pinDialog) {
+        var a by remember { mutableStateOf("") }; var b by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { pinDialog = false }, title = { Text("Code Nia") },
+            text = { Column {
+                OutlinedTextField(a, { if (it.length <= 4 && it.all(Char::isDigit)) a = it }, label = { Text("4 chiffres") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                OutlinedTextField(b, { if (it.length <= 4 && it.all(Char::isDigit)) b = it }, label = { Text("Confirmer") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            } },
+            confirmButton = { TextButton({
+                if (a.length == 4 && a == b) { p.set { putString("lk_pin", LockOverlay.hash(a)) }; pinDialog = false; Toast.makeText(ctx, "Code enregistré ✔", Toast.LENGTH_SHORT).show() }
+                else Toast.makeText(ctx, "Les deux codes doivent être identiques (4 chiffres)", Toast.LENGTH_SHORT).show() }) { Text("Enregistrer") } },
+            dismissButton = { TextButton({ pinDialog = false }) { Text("Annuler") } })
+    }
 }
