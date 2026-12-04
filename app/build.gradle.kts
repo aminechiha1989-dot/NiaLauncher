@@ -9,7 +9,17 @@ android {
     defaultConfig {
         applicationId = "com.amine.nialauncher"
         minSdk = 26; targetSdk = 34
-        versionCode = 1; versionName = "1.0"
+        versionCode = 3; versionName = "2.1"
+    }
+    signingConfigs {
+        create("nia") {
+            storeFile = file("nia.keystore"); storePassword = "nialauncher"
+            keyAlias = "nia"; keyPassword = "nialauncher"
+        }
+    }
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("nia") }
+        getByName("release") { signingConfig = signingConfigs.getByName("nia"); isMinifyEnabled = false }
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
