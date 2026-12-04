@@ -155,6 +155,21 @@ class MainActivity : ComponentActivity() {
     }
     private val exportL = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u -> u?.let { writeBackup(it) } }
     private val importL = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let { readBackup(it) } }
+    private val bgPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { u ->
+        if (u != null) Thread {
+            try {
+                val dm = resources.displayMetrics
+                val src = contentResolver.openInputStream(u)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+                val scale = (dm.heightPixels.toFloat() / src.height).coerceAtMost(1f)
+                val bmp = if (scale < 1f) Bitmap.createScaledBitmap(src, (src.width * scale).toInt(), (src.height * scale).toInt(), true) else src
+                java.io.File(filesDir, "poster_bg.jpg").outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                BgCache.map.remove("file")
+                runOnUiThread { prefs.edit().putString("pz_bg", "file").apply(); NiaState.bump(); Toast.makeText(this, "Photo appliquée ✔", Toast.LENGTH_SHORT).show() }
+            } catch (_: Throwable) { runOnUiThread { Toast.makeText(this, "Impossible de lire cette image", Toast.LENGTH_SHORT).show() } }
+        }.start()
+    }
+    fun pickPosterBg() = try { bgPicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } catch (_: Throwable) {}
+
     fun backup() = try { exportL.launch("nia-launcher-sauvegarde.json") } catch (_: Throwable) {}
     fun restore() = try { importL.launch(arrayOf("application/json", "*/*")) } catch (_: Throwable) {}
     private fun writeBackup(u: Uri) {
@@ -346,6 +361,8 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
     var breaker by remember { mutableStateOf<Pair<App, Long>?>(null) }
     var folderTick by remember { mutableIntStateOf(0) }
     var iconPick by remember { mutableStateOf<App?>(null) }
+    var drawerOpen by remember { mutableStateOf(false) }
+    val layout = remember(tick) { prefs.getInt("layout", 0) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -372,7 +389,7 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
         apps = withContext(Dispatchers.IO) { try { loadApps(ctx, iconPack, iconStyle) } catch (_: Throwable) { emptyList() } }
     }
     LaunchedEffect(reloadKey) {
-        query = ""; searching = false; menuApp = null
+        query = ""; searching = false; menuApp = null; drawerOpen = false
         try { listState.scrollToItem(0) } catch (_: Throwable) {}
     }
     fun saveHidden(s: Set<String>) { hidden = s; prefs.edit().putStringSet("hidden", HashSet(s)).apply() }
@@ -412,7 +429,7 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
         }
     }
 
-    BackHandler { if (settings) settings = false else { query = ""; searching = false; scope.launch { try { listState.animateScrollToItem(0) } catch (_: Throwable) {} } } }
+    BackHandler { if (settings) settings = false else if (drawerOpen) { drawerOpen = false; query = ""; searching = false } else { query = ""; searching = false; scope.launch { try { listState.animateScrollToItem(0) } catch (_: Throwable) {} } } }
 
     val light = th.text.red < 0.5f
     MaterialTheme(colorScheme = if (light) lightColorScheme(primary = th.accent) else darkColorScheme(primary = th.accent)) {
@@ -451,7 +468,12 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
             }
         }
 
-        Box(Modifier.fillMaxSize().background(th.overlay)) {
+        val showPoster = layout == 1 && !drawerOpen && !searching && query.isBlank()
+        Box(Modifier.fillMaxSize().background(if (showPoster) Color.Transparent else th.overlay)) {
+            if (showPoster) PosterScreen(false, apps, favEntries.mapNotNull { byKey[it] }, onOpen = { open(it) },
+                onUp = { drawerOpen = true }, onSearch = { drawerOpen = true; searching = true }, onDouble = { doAction(gDouble) },
+                onLong = { settings = true }, onDown = { doAction(1) })
+            else {
             Row(Modifier.fillMaxSize().systemBarsPadding()) {
                 LazyColumn(Modifier.weight(1f).fillMaxHeight().nestedScroll(pull), state = listState, contentPadding = PaddingValues(start = 24.dp, bottom = 120.dp)) {
                     item(key = "clock") {
@@ -503,6 +525,8 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                         Text("⚙", color = th.text, fontSize = 20.sp, modifier = Modifier.padding(12.dp))
                     }
                 }
+            }
+
             }
 
             menuApp?.let { a ->
@@ -887,6 +911,7 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
             ActionRow("🏠 Définir Nia comme écran d'accueil par défaut") { safeStart(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }
             ActionRow("🔋 Batterie : autoriser en arrière-plan (évite les fermetures)") { safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
 
+            PosterEditor(th, act) { onClose() }
             NiaExtraSettings(th, act, onTheme, onClock, onFont)
 
             Section("HORLOGE", th)

@@ -128,6 +128,8 @@ class LockActivity : ComponentActivity() {
         val font = FONTS[p.getInt("font", 0).coerceIn(0, FONTS.size - 1)].second
         val showBat = p.getBoolean("lockbat", true); val showAlarm = p.getBoolean("lockalarm", true)
         val msg = p.getString("lockmsg", "") ?: ""
+        val poster = p.getInt("layout", 0) == 1 && p.getBoolean("pz_lock", true)
+        if (poster) { setContent { BackHandler { }; PosterScreen(true, onUp = { unlock() }) }; return }
         setContent {
             BackHandler { }
             var drag by remember { mutableFloatStateOf(0f) }

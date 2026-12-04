@@ -1,0 +1,1 @@
+Fonts in app/src/main/res/font (Montserrat, Bebas Neue, Anton, Oswald, Playfair Display, Space Grotesk, Pacifico, Dancing Script) come from github.com/google/fonts and are licensed under the SIL Open Font License 1.1.
