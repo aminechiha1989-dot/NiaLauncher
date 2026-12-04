@@ -889,7 +889,7 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
     val pageTitle = SETTINGS_PAGES.firstOrNull { it.id == page }?.title ?: "Réglages"
 
     Box(Modifier.fillMaxSize().background(Color(0xF7101014)).systemBarsPadding()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), key = page).padding(20.dp)) {
+        key(page) { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (page != "home") TextButton({ page = "home" }) { Text("←", fontSize = 22.sp) }
                 Text(if (page == "home") "Réglages" else pageTitle, color = Color.White, fontSize = if (page == "home") 30.sp else 22.sp,
@@ -1036,6 +1036,6 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
                 }
             }
             Spacer(Modifier.height(60.dp))
-        }
+        } }
     }
 }
