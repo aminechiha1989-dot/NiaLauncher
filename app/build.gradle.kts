@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId = "com.amine.nialauncher"
         minSdk = 26; targetSdk = 34
-        versionCode = 5; versionName = "4.0"
+        versionCode = 6; versionName = "5.0"
     }
     signingConfigs {
         create("nia") {
@@ -19,7 +19,7 @@ android {
     }
     buildTypes {
         getByName("debug") { signingConfig = signingConfigs.getByName("nia") }
-        getByName("release") { signingConfig = signingConfigs.getByName("nia"); isMinifyEnabled = false }
+        getByName("release") { signingConfig = signingConfigs.getByName("nia"); isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") }
     }
     buildFeatures { compose = true }
     lint { checkReleaseBuilds = false; abortOnError = false }

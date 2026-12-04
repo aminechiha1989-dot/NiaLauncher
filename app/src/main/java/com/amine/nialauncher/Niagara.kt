@@ -192,7 +192,7 @@ fun todayMinutes(ctx: Context, pkg: String): Long = try {
 
 /* ---------------- "At a glance": weather + agenda + music ---------------- */
 @Composable
-fun Glance(th: NiaTheme, tick: Int) {
+fun Glance(th: NiaTheme, tick: Int, apps: List<App> = emptyList(), onOpen: (App) -> Unit = {}) {
     val ctx = LocalContext.current
     val p = remember { niaPrefs(ctx) }
     val weatherOn = remember(tick) { p.getBoolean("weather_on", false) }
@@ -222,6 +222,7 @@ fun Glance(th: NiaTheme, tick: Int) {
                 modifier = Modifier.padding(bottom = 4.dp).clickable { safeStart(ctx, Intent(Intent.ACTION_VIEW, CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build())) })
         }
         if (musicOn) MediaCard(th)
+        PlugAndPlay(th, tick, apps, onOpen)
     }
 }
 
@@ -265,7 +266,7 @@ fun MediaCard(th: NiaTheme) {
 
 /* ---------------- Extra settings (Niagara features) ---------------- */
 @Composable
-fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit) {
+fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, onClock: (Int) -> Unit = {}, onFont: (Int) -> Unit = {}) {
     val ctx = LocalContext.current
     val p = remember { niaPrefs(ctx) }
     val scope = rememberCoroutineScope()
@@ -282,6 +283,40 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit) {
         }
     }
     @Composable fun Hint(t: String) = Text(t, color = Color(0xFF999999), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+
+    Section("THÈMES COMPLETS (1 TOUCHE)", th)
+    Hint("Applique d'un coup : couleurs, fond d'écran (accueil + verrouillage), horloge et police.")
+    FlowRow {
+        PRESETS.forEach { pr ->
+            val w = WALLS[pr.wall]
+            Column(Modifier.padding(end = 10.dp, bottom = 10.dp).clickable {
+                onTheme(pr.theme); onClock(pr.clock); onFont(pr.font)
+                p.edit().putInt("lockclock", pr.clock).apply(); NiaState.bump(); v++
+                scope.launch {
+                    withContext(Dispatchers.IO) { try { android.app.WallpaperManager.getInstance(ctx).setBitmap(makeWall(ctx, w), null, true, 3) } catch (_: Throwable) {} }
+                    Toast.makeText(ctx, "Thème « ${pr.name} » appliqué ✔", Toast.LENGTH_SHORT).show()
+                }
+            }, horizontalAlignment = Alignment.CenterHorizontally) {
+                val cols = w.colors.map { Color(it) }
+                Box(Modifier.size(78.dp, 120.dp).clip(RoundedCornerShape(14.dp))
+                    .background(if (w.radial) androidx.compose.ui.graphics.Brush.radialGradient(cols) else androidx.compose.ui.graphics.Brush.linearGradient(cols)),
+                    contentAlignment = Alignment.Center) {
+                    Text("12:34", color = THEMES[pr.theme].text, fontSize = 18.sp, fontFamily = FONTS[pr.font].second)
+                }
+                Text(pr.name, color = Color.White, fontSize = 12.sp)
+            }
+        }
+    }
+
+    Section("STYLE DES ICÔNES", th)
+    key(v) { FlowRow { listOf("Origine", "Monochrome", "Points (Dots)", "Lettres").forEachIndexed { i, n -> Chip(n, p.getInt("iconstyle", 0) == i, th) { setI("iconstyle", i) } } } }
+    Hint("Monochrome utilise les icônes thématiques d'Android 13+. Appui long sur une app → « Changer l'icône » pour choisir une icône d'un pack.")
+
+    Section("RECHERCHE", th)
+    Hint("Calculatrice intégrée (tape « 12*3+5 ») et recherche web incluses.")
+    Toggle("👤 Rechercher aussi dans les contacts", "contacts_on", false) {
+        ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.READ_CONTACTS), 10)
+    }
 
     Section("NOTIFICATIONS DANS LA LISTE", th)
     Toggle("Afficher les notifications sous les apps", "notif_on", true) {
@@ -312,6 +347,8 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit) {
         }) { Text("Valider") }
     }
 
+    Toggle("🎧 Plug & Play : apps musique quand un casque est branché", "plug_on", true)
+
     Section("WIDGETS", th)
     Toggle("Empiler les widgets (glisser de côté, max 4)", "wstack", false)
 
@@ -321,7 +358,9 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit) {
     key(v) { FlowRow { acts.forEachIndexed { i, n -> Chip(n, p.getInt("g_double", 0) == i, th) { setI("g_double", i) } } } }
     Text("Tirer la liste vers le bas", color = Color(0xFFBBBBBB), fontSize = 13.sp)
     key(v) { FlowRow { acts.forEachIndexed { i, n -> Chip(n, p.getInt("g_swipe", 1) == i, th) { setI("g_swipe", i) } } } }
+    Toggle("Double-tap sur l'alphabet = éteindre l'écran", "g_alpha", true)
     Toggle("Masquer la barre d'état", "hidebar", false)
+    Toggle("🔐 Verrouiller la disposition (empêche les modifications)", "layout_locked", false)
     LaunchedEffect(v) { act.applyBars() }
 
     Section("BIEN-ÊTRE NUMÉRIQUE", th)
@@ -374,3 +413,161 @@ fun startShortcut(ctx: Context, s: android.content.pm.ShortcutInfo) {
 
 fun colorInt(c: Color) = c.toArgb()
 fun openUri(ctx: Context, u: String) = safeStart(ctx, Intent(Intent.ACTION_VIEW, Uri.parse(u)))
+
+
+/* ---------------- Curated themes (Pro "Themes") ---------------- */
+data class Preset(val name: String, val theme: Int, val wall: Int, val clock: Int, val font: Int)
+val PRESETS = listOf(
+    Preset("Nature 🌿", 6, 2, 0, 2), Preset("Minimal ⚪", 1, 10, 1, 1), Preset("Cosy ☕", 3, 6, 4, 2),
+    Preset("Cyber 🌃", 4, 7, 6, 3), Preset("Océan 🌊", 0, 4, 3, 0), Preset("Rose 🌸", 5, 9, 5, 4),
+    Preset("Nuit 🌙", 0, 0, 2, 1), Preset("Or 👑", 3, 5, 1, 2),
+)
+
+/* ---------------- Plug & Play ---------------- */
+val MUSIC_PKGS = setOf("com.spotify.music", "deezer.android.app", "com.anghami", "com.google.android.apps.youtube.music",
+    "com.soundcloud.android", "com.apple.android.music", "com.amazon.mp3", "com.shazam.android", "com.coloros.music", "com.heytap.music",
+    "com.oppo.music", "com.google.android.youtube", "com.audible.application", "fm.castbox.audiobook.radio.podcast", "com.google.android.apps.podcasts")
+
+@Composable
+fun PlugAndPlay(th: NiaTheme, tick: Int, apps: List<App>, onOpen: (App) -> Unit) {
+    val ctx = LocalContext.current
+    val on = remember(tick) { niaPrefs(ctx).getBoolean("plug_on", true) }
+    var connected by remember { mutableStateOf(false) }
+    DisposableEffect(on) {
+        val am = ctx.getSystemService(android.media.AudioManager::class.java)
+        val types = setOf(android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES, android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, android.media.AudioDeviceInfo.TYPE_USB_HEADSET, 26 /* BLE headset */, 27 /* BLE speaker */)
+        fun check() { connected = try { am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { it.type in types } } catch (_: Throwable) { false } }
+        val cb = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(d: Array<out android.media.AudioDeviceInfo>?) = check()
+            override fun onAudioDevicesRemoved(d: Array<out android.media.AudioDeviceInfo>?) = check()
+        }
+        if (on) { check(); try { am.registerAudioDeviceCallback(cb, Handler(Looper.getMainLooper())) } catch (_: Throwable) {} }
+        onDispose { try { am.unregisterAudioDeviceCallback(cb) } catch (_: Throwable) {} }
+    }
+    if (!on || !connected) return
+    val music = remember(apps) {
+        apps.filter { a -> a.pkg in MUSIC_PKGS || try { ctx.packageManager.getApplicationInfo(a.pkg, 0).category == android.content.pm.ApplicationInfo.CATEGORY_AUDIO } catch (_: Throwable) { false } }.take(6)
+    }
+    if (music.isEmpty()) return
+    Text("🎧 Casque connecté", color = th.accent, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+    Row(Modifier.padding(bottom = 6.dp)) {
+        music.forEach { a ->
+            Column(Modifier.padding(end = 14.dp).clickable { onOpen(a) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                a.icon?.let { androidx.compose.foundation.Image(it, null, Modifier.size(40.dp)) }
+                Text(a.label, color = th.text, fontSize = 10.sp, maxLines = 1, modifier = Modifier.width(56.dp))
+            }
+        }
+    }
+}
+
+/* ---------------- Search: calculator, contacts, web ---------------- */
+object Calc {
+    fun eval(raw: String): String? {
+        val e = raw.replace(" ", "").replace(",", ".").replace("×", "*").replace("x", "*").replace("÷", "/")
+        if (e.isEmpty() || e.none { it in "+-*/%^" } || e.any { it !in "0123456789.+-*/%^()" }) return null
+        return try {
+            val r = Parser(e).parse()
+            if (r.isNaN() || r.isInfinite()) null
+            else if (r == Math.floor(r) && Math.abs(r) < 1e15) r.toLong().toString() else "%.6f".format(Locale.US, r).trimEnd('0').trimEnd('.')
+        } catch (_: Throwable) { null }
+    }
+    private class Parser(val s: String) {
+        var i = 0
+        fun parse(): Double { val v = expr(); if (i != s.length) throw IllegalArgumentException(); return v }
+        fun expr(): Double { var v = term(); while (i < s.length && (s[i] == '+' || s[i] == '-')) { val o = s[i++]; val t = term(); v = if (o == '+') v + t else v - t }; return v }
+        fun term(): Double { var v = pow(); while (i < s.length && (s[i] == '*' || s[i] == '/' || s[i] == '%')) { val o = s[i++]; val t = pow(); v = when (o) { '*' -> v * t; '/' -> v / t; else -> v * t / 100 } }; return v }
+        fun pow(): Double { val b = unary(); return if (i < s.length && s[i] == '^') { i++; Math.pow(b, pow()) } else b }
+        fun unary(): Double = if (i < s.length && s[i] == '-') { i++; -unary() } else if (i < s.length && s[i] == '+') { i++; unary() } else atom()
+        fun atom(): Double {
+            if (i < s.length && s[i] == '(') { i++; val v = expr(); if (i < s.length && s[i] == ')') i++; return v }
+            val st = i; while (i < s.length && (s[i].isDigit() || s[i] == '.')) i++
+            return s.substring(st, i).toDouble()
+        }
+    }
+}
+
+data class Contact(val name: String, val number: String, val id: Long, val lookup: String)
+fun searchContacts(ctx: Context, q: String): List<Contact> {
+    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return emptyList()
+    val out = ArrayList<Contact>()
+    try {
+        val u = Uri.withAppendedPath(android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(q))
+        ctx.contentResolver.query(u, arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER,
+            android.provider.ContactsContract.CommonDataKinds.Phone.CONTACT_ID, android.provider.ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY), null, null, null)?.use { c ->
+            while (c.moveToNext() && out.size < 12) out.add(Contact(c.getString(0) ?: "", c.getString(1) ?: "", c.getLong(2), c.getString(3) ?: ""))
+        }
+    } catch (_: Throwable) {}
+    return out.distinctBy { it.id }.take(4)
+}
+
+fun webSearch(ctx: Context, q: String) = safeStart(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))))
+
+@Composable
+fun SearchExtras(q: String, contactsOn: Boolean, th: NiaTheme) {
+    val ctx = LocalContext.current
+    val calc = remember(q) { Calc.eval(q) }
+    val contacts by produceState(emptyList<Contact>(), q, contactsOn) {
+        value = if (contactsOn && q.length >= 2) withContext(Dispatchers.IO) { searchContacts(ctx, q) } else emptyList()
+    }
+    Column(Modifier.padding(top = 16.dp, end = 12.dp)) {
+        if (calc != null) Text("= $calc", color = th.accent, fontSize = 34.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(bottom = 10.dp).clickable {
+            try { (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("calc", calc)); Toast.makeText(ctx, "Copié", Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
+        })
+        contacts.forEach { c ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).clip(CircleShape).background(th.accent.copy(alpha = .25f)), contentAlignment = Alignment.Center) { Text(c.name.take(1), color = th.text) }
+                Column(Modifier.weight(1f).padding(start = 12.dp).clickable {
+                    safeStart(ctx, Intent(Intent.ACTION_VIEW, android.provider.ContactsContract.Contacts.getLookupUri(c.id, c.lookup))) }) {
+                    Text(c.name, color = th.text, fontSize = 16.sp); Text(c.number, color = th.text.copy(alpha = .6f), fontSize = 12.sp)
+                }
+                TextButton({ safeStart(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + c.number))) }) { Text("📞") }
+                TextButton({ safeStart(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + c.number.filter { it.isDigit() }))) }) { Text("💬") }
+            }
+        }
+        Text("🌐  Rechercher « $q » sur Google", color = th.text, fontSize = 15.sp, modifier = Modifier.padding(vertical = 8.dp).clickable { webSearch(ctx, q) })
+        Text("🛍  Chercher « $q » sur le Play Store", color = th.text.copy(alpha = .8f), fontSize = 15.sp, modifier = Modifier.padding(vertical = 8.dp).clickable {
+            safeStart(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("market://search?q=" + Uri.encode(q)))) })
+    }
+}
+
+/* ---------------- Icon picker (Icon Assistant) ---------------- */
+@Composable
+fun IconPicker(a: App, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val p = remember { niaPrefs(ctx) }
+    val packs = remember { IconPack.list(ctx) }
+    var pack by remember { mutableStateOf<IconPack?>(null) }
+    var filter by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(onDismissRequest = onDone, title = { Text("Icône de ${a.label}") }, confirmButton = {},
+        dismissButton = { TextButton({ p.edit().remove("ic_${a.key}").apply(); onDone() }) { Text("Icône d'origine") } },
+        text = {
+            Column {
+                if (packs.isEmpty()) Text("Installe un pack d'icônes (ex. Arcticons, Delta, Whicons) depuis le Play Store, puis reviens ici.")
+                FlowRow {
+                    packs.forEach { (pkg, label) ->
+                        Chip(label, pack?.pkg == pkg, THEMES[0]) {
+                            loading = true
+                            scope.launch { pack = withContext(Dispatchers.IO) { IconPack.load(ctx, pkg)?.also { it.names.size } }; loading = false }
+                        }
+                    }
+                }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                pack?.let { ip ->
+                    TextField(filter, { filter = it }, singleLine = true, placeholder = { Text("Filtrer (ex. ${a.label.take(5).lowercase()})") })
+                    val names = remember(ip, filter) { ip.names.filter { filter.isBlank() || it.contains(filter.lowercase().replace(" ", "_")) } }
+                    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(androidx.compose.foundation.lazy.grid.GridCells.Fixed(5), Modifier.height(300.dp)) {
+                        items(names.size) { i ->
+                            val n = names[i]
+                            val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, ip, n) { value = withContext(Dispatchers.IO) { ip.byName(n)?.toBmp(96) } }
+                            Box(Modifier.size(52.dp).padding(4.dp).clickable { p.edit().putString("ic_${a.key}", "${ip.pkg}:$n").apply(); onDone() }) {
+                                bmp?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize()) }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+}

@@ -1,0 +1,2 @@
+-keep class com.amine.nialauncher.** { *; }
+-dontwarn org.jetbrains.annotations.**

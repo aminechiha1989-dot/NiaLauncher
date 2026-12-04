@@ -45,7 +45,9 @@ import java.util.Date
 import java.util.Locale
 
 /* ---------------- Icon packs (ADW / Nova format: appfilter.xml) ---------------- */
-class IconPack(private val res: Resources, private val pkg: String, private val map: Map<String, String>) {
+class IconPack(private val res: Resources, val pkg: String, private val map: Map<String, String>) {
+    val names: List<String> by lazy { map.values.distinct().filter { res.getIdentifier(it, "drawable", pkg) != 0 }.sorted() }
+    fun byName(n: String): Drawable? = try { val id = res.getIdentifier(n, "drawable", pkg); if (id != 0) res.getDrawable(id, null) else null } catch (_: Throwable) { null }
     fun icon(cn: ComponentName): Drawable? = try {
         val name = map["ComponentInfo{${cn.packageName}/${cn.className}}"] ?: return null
         val id = res.getIdentifier(name, "drawable", pkg)

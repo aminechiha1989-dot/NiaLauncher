@@ -79,7 +79,9 @@ import java.util.*
 import kotlin.math.cos
 import kotlin.math.sin
 
-data class App(val label: String, val pkg: String, val cls: String, val icon: ImageBitmap?) { val key get() = "$pkg/$cls" }
+data class App(val label: String, val pkg: String, val cls: String, val icon: ImageBitmap?, val color: Int = 0xFF888888.toInt()) { val key get() = "$pkg/$cls" }
+
+object AppCache { val version = mutableIntStateOf(0); fun bump() { version.intValue++ } }
 
 data class NiaTheme(val name: String, val accent: Color, val text: Color, val overlay: Color)
 val THEMES = listOf(
@@ -126,6 +128,7 @@ class MainActivity : ComponentActivity() {
         try { enableEdgeToEdge() } catch (_: Throwable) {}
         host = AppWidgetHost(applicationContext, 1024)
         widgetIds.addAll(prefs.getString("widgets", "")!!.split(",").mapNotNull { it.toIntOrNull() })
+        try { getSystemService(LauncherApps::class.java).registerCallback(pkgCb, android.os.Handler(mainLooper)) } catch (_: Throwable) {}
         setContent { Launcher(reload.intValue, this) }
     }
     override fun onStart() { super.onStart(); try { host.startListening() } catch (_: Throwable) {} }
@@ -133,6 +136,59 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume(); reload.intValue++; applyBars()
         if (NiaLock.enabled(this)) NiaLock.start(this)
+    }
+
+    private val pkgCb = object : LauncherApps.Callback() {
+        override fun onPackageRemoved(p: String?, u: android.os.UserHandle?) = AppCache.bump()
+        override fun onPackageAdded(p: String?, u: android.os.UserHandle?) = AppCache.bump()
+        override fun onPackageChanged(p: String?, u: android.os.UserHandle?) = AppCache.bump()
+        override fun onPackagesAvailable(p: Array<out String>?, u: android.os.UserHandle?, r: Boolean) = AppCache.bump()
+        override fun onPackagesUnavailable(p: Array<out String>?, u: android.os.UserHandle?, r: Boolean) = AppCache.bump()
+    }
+    private var afterAuth: (() -> Unit)? = null
+    private val authLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { if (it.resultCode == RESULT_OK) afterAuth?.invoke(); afterAuth = null }
+    fun authThen(f: () -> Unit) {
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        @Suppress("DEPRECATION") val i = try { km?.createConfirmDeviceCredentialIntent("Nia Launcher", "Déverrouille pour ouvrir l'app") } catch (_: Throwable) { null }
+        if (i == null) { Toast.makeText(this, "Configure un code de verrouillage d'abord", Toast.LENGTH_SHORT).show(); f(); return }
+        afterAuth = f; authLauncher.launch(i)
+    }
+    private val exportL = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u -> u?.let { writeBackup(it) } }
+    private val importL = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> u?.let { readBackup(it) } }
+    fun backup() = try { exportL.launch("nia-launcher-sauvegarde.json") } catch (_: Throwable) {}
+    fun restore() = try { importL.launch(arrayOf("application/json", "*/*")) } catch (_: Throwable) {}
+    private fun writeBackup(u: Uri) {
+        try {
+            val o = org.json.JSONObject()
+            prefs.all.forEach { (k, v) ->
+                if (k == "crash" || k == "widgets" || k.startsWith("wh_")) return@forEach
+                val e = org.json.JSONObject()
+                when (v) {
+                    is Boolean -> e.put("t", "b").put("v", v); is Int -> e.put("t", "i").put("v", v); is Long -> e.put("t", "l").put("v", v)
+                    is Float -> e.put("t", "f").put("v", v.toDouble()); is String -> e.put("t", "s").put("v", v)
+                    is Set<*> -> e.put("t", "S").put("v", org.json.JSONArray(v.map { it.toString() }))
+                    else -> return@forEach
+                }
+                o.put(k, e)
+            }
+            contentResolver.openOutputStream(u)?.use { it.write(o.toString(2).toByteArray()) }
+            Toast.makeText(this, "Sauvegarde enregistrée ✔", Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) { Toast.makeText(this, "Échec de la sauvegarde", Toast.LENGTH_SHORT).show() }
+    }
+    private fun readBackup(u: Uri) {
+        try {
+            val o = org.json.JSONObject(contentResolver.openInputStream(u)!!.bufferedReader().use { it.readText() })
+            val ed = prefs.edit()
+            o.keys().forEach { k ->
+                val e = o.getJSONObject(k)
+                when (e.getString("t")) {
+                    "b" -> ed.putBoolean(k, e.getBoolean("v")); "i" -> ed.putInt(k, e.getInt("v")); "l" -> ed.putLong(k, e.getLong("v"))
+                    "f" -> ed.putFloat(k, e.getDouble("v").toFloat()); "s" -> ed.putString(k, e.getString("v"))
+                    "S" -> { val a = e.getJSONArray("v"); ed.putStringSet(k, (0 until a.length()).map { a.getString(it) }.toSet()) }
+                }
+            }
+            ed.commit(); Toast.makeText(this, "Configuration restaurée ✔", Toast.LENGTH_SHORT).show(); recreate()
+        } catch (_: Throwable) { Toast.makeText(this, "Fichier de sauvegarde invalide", Toast.LENGTH_SHORT).show() }
     }
 
     private fun saveWidgets() = prefs.edit().putString("widgets", widgetIds.joinToString(",")).apply()
@@ -181,18 +237,42 @@ fun Drawable.toBmp(size: Int = 96): ImageBitmap? = try {
     val c = Canvas(b); setBounds(0, 0, size, size); draw(c); b.asImageBitmap()
 } catch (_: Throwable) { null }
 
-fun loadApps(ctx: Context, pack: String?): List<App> {
+fun Drawable.toRaw(size: Int = 96): Bitmap? = try {
+    val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val c = Canvas(b); setBounds(0, 0, size, size); draw(c); b
+} catch (_: Throwable) { null }
+
+fun monoIcon(d: Drawable, size: Int = 96): Bitmap? = try {
+    val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888); val c = Canvas(b)
+    val m = if (Build.VERSION.SDK_INT >= 33 && d is android.graphics.drawable.AdaptiveIconDrawable) d.monochrome else null
+    if (m != null) {
+        val mm = m.mutate(); mm.setTint(android.graphics.Color.WHITE)
+        val inset = (size * 0.25f).toInt(); mm.setBounds(-inset, -inset, size + inset, size + inset); mm.draw(c)
+    } else {
+        val p = Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setSaturation(0f) }) }
+        d.toRaw(size)?.let { c.drawBitmap(it, 0f, 0f, p) }
+    }
+    b
+} catch (_: Throwable) { null }
+
+fun avgColor(b: Bitmap): Int = try { Bitmap.createScaledBitmap(b, 1, 1, true).getPixel(0, 0) or 0xFF000000.toInt() } catch (_: Throwable) { 0xFF888888.toInt() }
+
+fun loadApps(ctx: Context, pack: String?, style: Int = 0): List<App> {
     val la = ctx.getSystemService(LauncherApps::class.java) ?: return emptyList()
     val prefs = ctx.getSharedPreferences("nia", Context.MODE_PRIVATE)
     val ip = if (pack.isNullOrEmpty()) null else IconPack.load(ctx, pack)
+    val packs = HashMap<String, IconPack?>()
     return la.getActivityList(null, Process.myUserHandle()).mapNotNull {
         try {
             if (it.componentName.packageName == ctx.packageName) null
             else {
                 val key = "${it.componentName.packageName}/${it.componentName.className}"
                 val label = prefs.getString("rn_$key", null) ?: it.label?.toString() ?: it.componentName.packageName
-                val dr = ip?.icon(it.componentName) ?: try { it.getIcon(0) } catch (_: Throwable) { null }
-                App(label, it.componentName.packageName, it.componentName.className, dr?.toBmp())
+                val custom = prefs.getString("ic_$key", null)?.let { c -> packs.getOrPut(c.substringBefore(":")) { IconPack.load(ctx, c.substringBefore(":")) }?.byName(c.substringAfter(":")) }
+                val dr = custom ?: ip?.icon(it.componentName) ?: try { it.getIcon(0) } catch (_: Throwable) { null }
+                val raw = dr?.toRaw()
+                val bmp = if (style == 1 && dr != null && custom == null) monoIcon(dr) else raw
+                App(label, it.componentName.packageName, it.componentName.className, bmp?.asImageBitmap(), raw?.let { r -> avgColor(r) } ?: 0xFF888888.toInt())
             }
         } catch (_: Throwable) { null }
     }.distinctBy { it.key }.sortedBy { it.label.lowercase(Locale.ROOT) }
@@ -265,6 +345,7 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
     var notifMenu by remember { mutableStateOf<NItem?>(null) }
     var breaker by remember { mutableStateOf<Pair<App, Long>?>(null) }
     var folderTick by remember { mutableIntStateOf(0) }
+    var iconPick by remember { mutableStateOf<App?>(null) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
@@ -281,9 +362,17 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
     val breakerMin = remember(tick) { prefs.getInt("breaker_min", 30) }
     var watched by remember { mutableStateOf(prefs.getStringSet("watch", emptySet())!!.toSet()) }
 
-    LaunchedEffect(reloadKey, iconPack, relabel) {
+    val iconStyle = remember(tick) { prefs.getInt("iconstyle", 0) }
+    val contactsOn = remember(tick) { prefs.getBoolean("contacts_on", false) }
+    val layoutLocked = remember(tick) { prefs.getBoolean("layout_locked", false) }
+    val alphaDouble = remember(tick) { prefs.getBoolean("g_alpha", true) }
+    var locked by remember { mutableStateOf(prefs.getStringSet("locked", emptySet())!!.toSet()) }
+    val appsVersion = AppCache.version.intValue
+    LaunchedEffect(appsVersion, iconPack, relabel, iconStyle) {
+        apps = withContext(Dispatchers.IO) { try { loadApps(ctx, iconPack, iconStyle) } catch (_: Throwable) { emptyList() } }
+    }
+    LaunchedEffect(reloadKey) {
         query = ""; searching = false; menuApp = null
-        apps = withContext(Dispatchers.IO) { try { loadApps(ctx, iconPack) } catch (_: Throwable) { emptyList() } }
         try { listState.scrollToItem(0) } catch (_: Throwable) {}
     }
     fun saveHidden(s: Set<String>) { hidden = s; prefs.edit().putStringSet("hidden", HashSet(s)).apply() }
@@ -304,6 +393,7 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
         }
     }
     fun open(a: App) {
+        if (a.key in locked) { act.authThen { launch(ctx, a) }; return }
         if (breakerOn && a.key in watched && usageGranted(ctx)) {
             val m = todayMinutes(ctx, a.pkg)
             if (m >= breakerMin) { breaker = a to m; return }
@@ -344,7 +434,7 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
         fun Entry(a: App, big: Boolean) {
             val ns = if (!notifFavOnly || big) byPkg[a.pkg] ?: emptyList() else emptyList()
             Column {
-                AppRow(a, big, showIcons, iconSize, th, font, { open(a) }, { menuApp = a }, badge = ns.size)
+                AppRow(a, big, showIcons, iconSize, th, font, { open(a) }, { menuApp = a }, badge = ns.size, style = iconStyle)
                 ns.take(2).forEach { n ->
                     Row(Modifier.fillMaxWidth().padding(start = if (showIcons) (iconSize + 24).dp else 8.dp, end = 12.dp, bottom = 6.dp)
                         .clip(RoundedCornerShape(10.dp)).background(th.text.copy(alpha = .08f))
@@ -368,7 +458,7 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                         Column(Modifier.fillMaxWidth()
                             .pointerInput(gDouble) { detectTapGestures(onDoubleTap = { doAction(gDouble) }, onLongPress = { settings = true }) }) {
                             ClockView(clockI, th, font)
-                            Glance(th, tick)
+                            Glance(th, tick, apps) { open(it) }
                         }
                     }
                     if (query.isBlank()) {
@@ -387,10 +477,11 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                     }
                     grouped.forEach { (l, list) ->
                         item(key = "h$l") { Text(l, color = th.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) }
-                        items(list, key = { "a" + it.key }) { a -> Entry(a, false) }
+                        items(list, key = { "a" + it.key }) { a -> Box(Modifier.animateItem()) { Entry(a, false) } }
                     }
+                    if (query.isNotBlank()) item(key = "search_extra") { SearchExtras(query, contactsOn, th) }
                 }
-                if (letters.isNotEmpty()) AlphabetBar(letters, th) { l ->
+                if (letters.isNotEmpty()) AlphabetBar(letters, th, onDouble = { if (alphaDouble) lockNow() }) { l ->
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     letterIndex[l]?.let { idx -> scope.launch { try { listState.scrollToItem(idx) } catch (_: Throwable) {} } }
                 }
@@ -401,7 +492,7 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                     TextField(query, { query = it }, singleLine = true, placeholder = { Text("Rechercher une app…") },
                         shape = RoundedCornerShape(28.dp), modifier = Modifier.weight(1f),
                         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                        keyboardActions = KeyboardActions(onGo = { shown.firstOrNull()?.let { open(it) } }),
+                        keyboardActions = KeyboardActions(onGo = { shown.firstOrNull()?.let { open(it) } ?: webSearch(ctx, query) }),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go))
                 } else {
                     Surface(onClick = { searching = true }, shape = RoundedCornerShape(28.dp), color = th.text.copy(alpha = .15f)) {
@@ -425,10 +516,16 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                                 TextButton({ startShortcut(ctx, s); menuApp = null }) { Text("➜ " + (s.shortLabel ?: s.longLabel ?: "Raccourci")) }
                             }
                             if (shortcuts.isNotEmpty()) HorizontalDivider()
-                            TextButton({ saveFavs(if (isFav) favs - a.key else favs + a.key); menuApp = null }) { Text(if (isFav) "☆ Retirer des favoris" else "★ Ajouter aux favoris") }
+                            if (!layoutLocked) TextButton({ saveFavs(if (isFav) favs - a.key else favs + a.key); menuApp = null }) { Text(if (isFav) "☆ Retirer des favoris" else "★ Ajouter aux favoris") }
                             if (isFav && favs.indexOf(a.key) > 0) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i - 1); saveFavs(l); menuApp = null }) { Text("↑ Monter") }
                             if (isFav && favs.indexOf(a.key) < favs.size - 1) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i + 1); saveFavs(l); menuApp = null }) { Text("↓ Descendre") }
-                            TextButton({ folderPick = a; menuApp = null }) { Text("📁 Ajouter à un dossier") }
+                            if (!layoutLocked) TextButton({ folderPick = a; menuApp = null }) { Text("📁 Ajouter à un dossier") }
+                            TextButton({ iconPick = a; menuApp = null }) { Text("🎨 Changer l'icône") }
+                            TextButton({
+                                val on = a.key in locked
+                                locked = if (on) locked - a.key else locked + a.key
+                                prefs.edit().putStringSet("locked", HashSet(locked)).apply(); menuApp = null
+                            }) { Text(if (a.key in locked) "🔓 Retirer la protection" else "🔒 Protéger (code / empreinte)") }
                             TextButton({
                                 watched = if (isWatched) watched - a.key else watched + a.key
                                 prefs.edit().putStringSet("watch", HashSet(watched)).apply(); menuApp = null
@@ -515,6 +612,8 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                     },
                     dismissButton = { TextButton({ NotifService.dismiss(n.key); notifMenu = null }) { Text("Effacer") } })
             }
+
+            iconPick?.let { a -> IconPicker(a, onDone = { iconPick = null; relabel++ }) }
 
             breaker?.let { (a, m) ->
                 AlertDialog(onDismissRequest = { breaker = null }, title = { Text("⏳ Petite pause ?") },
@@ -646,12 +745,16 @@ fun AnalogClock(now: Date, th: NiaTheme) {
 }
 
 @Composable
-fun AppRow(a: App, big: Boolean, icons: Boolean, sz: Int, th: NiaTheme, font: FontFamily, onClick: () -> Unit, onLong: () -> Unit, badge: Int = 0) {
+fun AppRow(a: App, big: Boolean, icons: Boolean, sz: Int, th: NiaTheme, font: FontFamily, onClick: () -> Unit, onLong: () -> Unit, badge: Int = 0, style: Int = 0) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onLong)
         .padding(vertical = if (big) 10.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icons) {
             val ic = a.icon
-            if (ic != null) Image(ic, null, Modifier.size(if (big) (sz + 8).dp else sz.dp))
+            val s = if (big) (sz + 8).dp else sz.dp
+            if (style == 2) Box(Modifier.size(s), contentAlignment = Alignment.Center) { Box(Modifier.size(s * 0.45f).clip(CircleShape).background(Color(a.color))) }
+            else if (style == 3) Box(Modifier.size(s).clip(CircleShape).background(th.accent.copy(alpha = .22f)), contentAlignment = Alignment.Center) {
+                Text(a.label.take(1).uppercase(), color = th.text, fontWeight = FontWeight.Bold, fontSize = (s.value * 0.45f).sp) }
+            else if (ic != null) Image(ic, null, Modifier.size(s))
             else Box(Modifier.size(sz.dp).clip(CircleShape).background(th.accent.copy(alpha = .4f)))
             Spacer(Modifier.width(16.dp))
         }
@@ -661,7 +764,7 @@ fun AppRow(a: App, big: Boolean, icons: Boolean, sz: Int, th: NiaTheme, font: Fo
 }
 
 @Composable
-fun AlphabetBar(letters: List<String>, th: NiaTheme, onLetter: (String) -> Unit) {
+fun AlphabetBar(letters: List<String>, th: NiaTheme, onDouble: () -> Unit = {}, onLetter: (String) -> Unit) {
     var h by remember { mutableIntStateOf(1) }
     var active by remember { mutableStateOf<String?>(null) }
     var touchY by remember { mutableFloatStateOf(-1f) }
@@ -677,7 +780,7 @@ fun AlphabetBar(letters: List<String>, th: NiaTheme, onLetter: (String) -> Unit)
     Box(Modifier.width(44.dp).fillMaxHeight().padding(vertical = 120.dp)) {
         Column(Modifier.fillMaxSize().onSizeChanged { h = it.height }
             .pointerInput(letters) { detectVerticalDragGestures(onDragStart = { pick(it.y) }, onDragEnd = { release() }, onDragCancel = { release() }) { c, _ -> pick(c.position.y) } }
-            .pointerInput(letters) { detectTapGestures(onPress = { pick(it.y); tryAwaitRelease(); release() }) },
+            .pointerInput(letters) { detectTapGestures(onDoubleTap = { onDouble() }, onPress = { pick(it.y); tryAwaitRelease(); release() }) },
             verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
             letters.forEachIndexed { i, l ->
                 val cy = (i + 0.5f) * h / letters.size
@@ -784,7 +887,7 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
             ActionRow("🏠 Définir Nia comme écran d'accueil par défaut") { safeStart(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }
             ActionRow("🔋 Batterie : autoriser en arrière-plan (évite les fermetures)") { safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
 
-            NiaExtraSettings(th, act, onTheme)
+            NiaExtraSettings(th, act, onTheme, onClock, onFont)
 
             Section("HORLOGE", th)
             FlowRow { CLOCKS.forEachIndexed { i, n -> Chip(n, i == clockI, th) { onClock(i) } } }
