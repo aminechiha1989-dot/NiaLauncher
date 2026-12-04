@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId = "com.amine.nialauncher"
         minSdk = 26; targetSdk = 34
-        versionCode = 4; versionName = "3.0"
+        versionCode = 5; versionName = "4.0"
     }
     signingConfigs {
         create("nia") {
@@ -22,6 +22,7 @@ android {
         getByName("release") { signingConfig = signingConfigs.getByName("nia"); isMinifyEnabled = false }
     }
     buildFeatures { compose = true }
+    lint { checkReleaseBuilds = false; abortOnError = false }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

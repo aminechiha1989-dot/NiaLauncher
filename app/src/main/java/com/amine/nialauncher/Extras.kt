@@ -121,7 +121,7 @@ class LockActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_FULLSCREEN)
         val p = getSharedPreferences("nia", Context.MODE_PRIVATE)
-        val th = THEMES[p.getInt("theme", 0).coerceIn(0, THEMES.size - 1)]
+        val th = themeFor(p)
         val clock = p.getInt("lockclock", 1).coerceIn(0, CLOCKS.size - 1)
         val font = FONTS[p.getInt("font", 0).coerceIn(0, FONTS.size - 1)].second
         val showBat = p.getBoolean("lockbat", true); val showAlarm = p.getBoolean("lockalarm", true)

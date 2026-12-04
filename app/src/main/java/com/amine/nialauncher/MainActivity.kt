@@ -3,6 +3,16 @@
 package com.amine.nialauncher
 
 import android.app.WallpaperManager
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
@@ -121,7 +131,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); try { host.startListening() } catch (_: Throwable) {} }
     override fun onStop() { super.onStop(); try { host.stopListening() } catch (_: Throwable) {} }
     override fun onResume() {
-        super.onResume(); reload.intValue++
+        super.onResume(); reload.intValue++; applyBars()
         if (NiaLock.enabled(this)) NiaLock.start(this)
     }
 
@@ -231,9 +241,10 @@ fun wordTime(d: Date): String {
 fun Launcher(reloadKey: Int, act: MainActivity) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("nia", Context.MODE_PRIVATE) }
+    val tick = NiaState.tick.intValue
     var apps by remember { mutableStateOf(emptyList<App>()) }
     var favs by remember { mutableStateOf(prefs.getString("favs", "")!!.split("|").filter { it.isNotEmpty() }) }
-    var themeI by remember { mutableIntStateOf(prefs.getInt("theme", 0).coerceIn(0, THEMES.size - 1)) }
+    var themeI by remember { mutableIntStateOf(prefs.getInt("theme", 0)) }
     var clockI by remember { mutableIntStateOf(prefs.getInt("clock", 0).coerceIn(0, CLOCKS.size - 1)) }
     var fontI by remember { mutableIntStateOf(prefs.getInt("font", 0).coerceIn(0, FONTS.size - 1)) }
     var showIcons by remember { mutableStateOf(prefs.getBoolean("icons", true)) }
@@ -248,9 +259,27 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
     var hidden by remember { mutableStateOf(prefs.getStringSet("hidden", emptySet())!!.toSet()) }
     var renameApp by remember { mutableStateOf<App?>(null) }
     var relabel by remember { mutableIntStateOf(0) }
+    var openFolder by remember { mutableStateOf<String?>(null) }
+    var folderMenu by remember { mutableStateOf<String?>(null) }
+    var folderPick by remember { mutableStateOf<App?>(null) }
+    var notifMenu by remember { mutableStateOf<NItem?>(null) }
+    var breaker by remember { mutableStateOf<Pair<App, Long>?>(null) }
+    var folderTick by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val th = THEMES[themeI]; val font = FONTS[fontI].second
+    val haptic = LocalHapticFeedback.current
+
+    val th = remember(themeI, tick) { themeFor(prefs) }
+    val font = FONTS[fontI].second
+    val gDouble = remember(tick) { prefs.getInt("g_double", if (prefs.getBoolean("dbllock", true)) 0 else 3) }
+    val gSwipe = remember(tick) { prefs.getInt("g_swipe", 1) }
+    val focus = remember(tick) { prefs.getBoolean("focus", false) }
+    val notifOn = remember(tick) { prefs.getBoolean("notif_on", true) }
+    val notifFavOnly = remember(tick) { prefs.getBoolean("notif_favonly", false) }
+    val wstack = remember(tick) { prefs.getBoolean("wstack", false) }
+    val breakerOn = remember(tick) { prefs.getBoolean("breaker", false) }
+    val breakerMin = remember(tick) { prefs.getInt("breaker_min", 30) }
+    var watched by remember { mutableStateOf(prefs.getStringSet("watch", emptySet())!!.toSet()) }
 
     LaunchedEffect(reloadKey, iconPack, relabel) {
         query = ""; searching = false; menuApp = null
@@ -259,45 +288,112 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
     }
     fun saveHidden(s: Set<String>) { hidden = s; prefs.edit().putStringSet("hidden", HashSet(s)).apply() }
     fun saveFavs(l: List<String>) { favs = l; prefs.edit().putString("favs", l.joinToString("|")).apply() }
+    fun folderApps(name: String): List<String> = prefs.getString("fd_$name", "")!!.split("|").filter { it.isNotEmpty() }
+    fun saveFolder(name: String, l: List<String>) { prefs.edit().putString("fd_$name", l.joinToString("|")).apply(); folderTick++ }
     fun lockNow() {
         if (!LockService.lock()) {
             Toast.makeText(ctx, "Active « Nia Launcher – Verrouillage » dans Accessibilité", Toast.LENGTH_LONG).show()
             safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
     }
+    fun doAction(a: Int) {
+        when (a) {
+            0 -> lockNow()
+            1 -> { haptic.performHapticFeedback(HapticFeedbackType.LongPress); if (!LockService.notifications()) expandNotif(ctx) }
+            2 -> searching = true
+        }
+    }
+    fun open(a: App) {
+        if (breakerOn && a.key in watched && usageGranted(ctx)) {
+            val m = todayMinutes(ctx, a.pkg)
+            if (m >= breakerMin) { breaker = a to m; return }
+        }
+        launch(ctx, a)
+    }
+    val swipeAction by rememberUpdatedState(gSwipe)
+    val pull = remember {
+        object : NestedScrollConnection {
+            var acc = 0f
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (available.y > 0f) { acc += available.y; if (acc > 220f) { acc = -100000f; doAction(swipeAction) } }
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity { acc = 0f; return Velocity.Zero }
+        }
+    }
 
     BackHandler { if (settings) settings = false else { query = ""; searching = false; scope.launch { try { listState.animateScrollToItem(0) } catch (_: Throwable) {} } } }
 
-    MaterialTheme(colorScheme = if (themeI == 7) lightColorScheme(primary = th.accent) else darkColorScheme(primary = th.accent)) {
+    val light = th.text.red < 0.5f
+    MaterialTheme(colorScheme = if (light) lightColorScheme(primary = th.accent) else darkColorScheme(primary = th.accent)) {
         val visible = apps.filter { it.key !in hidden }
-        val favApps = favs.mapNotNull { k -> apps.find { it.key == k } }
+        val byKey = apps.associateBy { it.key }
+        val favEntries = favs.filter { it.startsWith("folder:") || byKey.containsKey(it) }
         val shown = if (query.isBlank()) visible else visible.filter { it.label.contains(query, true) }
-        val grouped = shown.groupBy { letterOf(it.label) }
+        val showList = query.isNotBlank() || !focus
+        val grouped = if (showList) shown.groupBy { letterOf(it.label) } else emptyMap()
         val letters = grouped.keys.toList()
         val wids = act.widgetIds.toList()
-        val headerCount = if (query.isBlank()) 2 + wids.size + favApps.size else 1
+        val widgetItems = if (wids.isEmpty()) 0 else if (wstack && wids.size > 1) 1 else wids.size
+        val headerCount = if (query.isBlank()) 2 + widgetItems + favEntries.size + (if (focus) 1 else 0) else 1
         val letterIndex = HashMap<String, Int>().also { m -> var i = headerCount; grouped.forEach { (l, list) -> m[l] = i; i += 1 + list.size } }
+        val notifs = if (notifOn) NotifService.items.toList() else emptyList()
+        val byPkg = notifs.groupBy { it.pkg }
+
+        @Composable
+        fun Entry(a: App, big: Boolean) {
+            val ns = if (!notifFavOnly || big) byPkg[a.pkg] ?: emptyList() else emptyList()
+            Column {
+                AppRow(a, big, showIcons, iconSize, th, font, { open(a) }, { menuApp = a }, badge = ns.size)
+                ns.take(2).forEach { n ->
+                    Row(Modifier.fillMaxWidth().padding(start = if (showIcons) (iconSize + 24).dp else 8.dp, end = 12.dp, bottom = 6.dp)
+                        .clip(RoundedCornerShape(10.dp)).background(th.text.copy(alpha = .08f))
+                        .combinedClickable(onClick = { sendPI(ctx, n.intent); NotifService.dismiss(n.key) }, onLongClick = { notifMenu = n })
+                        .padding(horizontal = 10.dp, vertical = 6.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            if (n.title.isNotBlank()) Text(n.title, color = th.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            if (n.text.isNotBlank()) Text(n.text, color = th.text.copy(alpha = .75f), fontSize = 13.sp, maxLines = 2)
+                        }
+                        Text(SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(n.time)), color = th.text.copy(alpha = .5f), fontSize = 11.sp)
+                    }
+                }
+                if (ns.size > 2) Text("+${ns.size - 2} autres", color = th.accent, fontSize = 12.sp, modifier = Modifier.padding(start = if (showIcons) (iconSize + 24).dp else 8.dp, bottom = 6.dp))
+            }
+        }
 
         Box(Modifier.fillMaxSize().background(th.overlay)) {
             Row(Modifier.fillMaxSize().systemBarsPadding()) {
-                LazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState, contentPadding = PaddingValues(start = 24.dp, bottom = 120.dp)) {
+                LazyColumn(Modifier.weight(1f).fillMaxHeight().nestedScroll(pull), state = listState, contentPadding = PaddingValues(start = 24.dp, bottom = 120.dp)) {
                     item(key = "clock") {
-                        Box(Modifier.fillMaxWidth()
-                            .pointerInput(dblLock) { detectTapGestures(onDoubleTap = { if (dblLock) lockNow() }, onLongPress = { settings = true }) }
-                            .pointerInput(Unit) { detectVerticalDragGestures { _, d -> if (d > 25) { if (!LockService.notifications()) expandNotif(ctx) } } }
-                        ) { ClockView(clockI, th, font) }
+                        Column(Modifier.fillMaxWidth()
+                            .pointerInput(gDouble) { detectTapGestures(onDoubleTap = { doAction(gDouble) }, onLongPress = { settings = true }) }) {
+                            ClockView(clockI, th, font)
+                            Glance(th, tick)
+                        }
                     }
                     if (query.isBlank()) {
-                        items(wids, key = { "w$it" }) { id -> WidgetView(act.host, id, prefs.getInt("wh_$id", defaultWidgetHeight(ctx, id))) }
-                        item(key = "favtitle") { Text(if (favApps.isEmpty()) "Appui long sur une app → ★ Favori" else "FAVORIS", color = th.text.copy(alpha = .6f), fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
-                        items(favApps, key = { "f" + it.key }) { a -> AppRow(a, true, showIcons, iconSize, th, font, { launch(ctx, a) }, { menuApp = a }) }
+                        if (wstack && wids.size > 1) item(key = "wstack") { WidgetStack(act, wids.take(4), prefs, th) }
+                        else items(wids, key = { "w$it" }) { id -> WidgetView(act.host, id, prefs.getInt("wh_$id", defaultWidgetHeight(ctx, id))) }
+                        item(key = "favtitle") { Text(if (favEntries.isEmpty()) "Appui long sur une app → ★ Favori" else "FAVORIS", color = th.text.copy(alpha = .6f), fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)) }
+                        items(favEntries, key = { "f$it" }) { k ->
+                            if (k.startsWith("folder:")) {
+                                val name = k.removePrefix("folder:")
+                                val inside = remember(folderTick, apps) { folderApps(name).mapNotNull { byKey[it] } }
+                                FolderRow(name, inside, th, font, iconSize, { openFolder = name }, { folderMenu = name },
+                                    badge = inside.sumOf { (byPkg[it.pkg] ?: emptyList()).size })
+                            } else byKey[k]?.let { Entry(it, true) }
+                        }
+                        if (focus) item(key = "focus") { Text("🧘 Mode concentration — utilise la recherche pour les autres apps", color = th.text.copy(alpha = .55f), fontSize = 13.sp, modifier = Modifier.padding(top = 16.dp)) }
                     }
                     grouped.forEach { (l, list) ->
                         item(key = "h$l") { Text(l, color = th.accent, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp)) }
-                        items(list, key = { "a" + it.key }) { a -> AppRow(a, false, showIcons, iconSize, th, font, { launch(ctx, a) }, { menuApp = a }) }
+                        items(list, key = { "a" + it.key }) { a -> Entry(a, false) }
                     }
                 }
-                AlphabetBar(letters, th) { l -> letterIndex[l]?.let { idx -> scope.launch { try { listState.scrollToItem(idx) } catch (_: Throwable) {} } } }
+                if (letters.isNotEmpty()) AlphabetBar(letters, th) { l ->
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    letterIndex[l]?.let { idx -> scope.launch { try { listState.scrollToItem(idx) } catch (_: Throwable) {} } }
+                }
             }
 
             Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -305,7 +401,7 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                     TextField(query, { query = it }, singleLine = true, placeholder = { Text("Rechercher une app…") },
                         shape = RoundedCornerShape(28.dp), modifier = Modifier.weight(1f),
                         colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent),
-                        keyboardActions = KeyboardActions(onGo = { shown.firstOrNull()?.let { launch(ctx, it) } }),
+                        keyboardActions = KeyboardActions(onGo = { shown.firstOrNull()?.let { open(it) } }),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go))
                 } else {
                     Surface(onClick = { searching = true }, shape = RoundedCornerShape(28.dp), color = th.text.copy(alpha = .15f)) {
@@ -320,18 +416,111 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
 
             menuApp?.let { a ->
                 val isFav = a.key in favs
+                val shortcuts = remember(a.key) { shortcutsOf(ctx, a.pkg) }
+                val isWatched = a.key in watched
                 AlertDialog(onDismissRequest = { menuApp = null }, title = { Text(a.label) }, confirmButton = {},
                     text = {
-                        Column {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            shortcuts.forEach { s ->
+                                TextButton({ startShortcut(ctx, s); menuApp = null }) { Text("➜ " + (s.shortLabel ?: s.longLabel ?: "Raccourci")) }
+                            }
+                            if (shortcuts.isNotEmpty()) HorizontalDivider()
                             TextButton({ saveFavs(if (isFav) favs - a.key else favs + a.key); menuApp = null }) { Text(if (isFav) "☆ Retirer des favoris" else "★ Ajouter aux favoris") }
                             if (isFav && favs.indexOf(a.key) > 0) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i - 1); saveFavs(l); menuApp = null }) { Text("↑ Monter") }
                             if (isFav && favs.indexOf(a.key) < favs.size - 1) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i + 1); saveFavs(l); menuApp = null }) { Text("↓ Descendre") }
+                            TextButton({ folderPick = a; menuApp = null }) { Text("📁 Ajouter à un dossier") }
+                            TextButton({
+                                watched = if (isWatched) watched - a.key else watched + a.key
+                                prefs.edit().putStringSet("watch", HashSet(watched)).apply(); menuApp = null
+                                if (!isWatched) Toast.makeText(ctx, "Usage Breaker : active-le dans Réglages → Bien-être", Toast.LENGTH_SHORT).show()
+                            }) { Text(if (isWatched) "⏳ Ne plus surveiller le temps" else "⏳ Surveiller le temps (Usage Breaker)") }
                             TextButton({ renameApp = a; menuApp = null }) { Text("✏ Renommer") }
                             TextButton({ saveHidden(hidden + a.key); menuApp = null }) { Text("🙈 Cacher l'app") }
                             TextButton({ safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("ⓘ Infos de l'app") }
                             TextButton({ safeStart(ctx, Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("🗑 Désinstaller") }
                         }
                     })
+            }
+
+            folderPick?.let { a ->
+                var newName by remember { mutableStateOf("") }
+                val existing = favs.filter { it.startsWith("folder:") }.map { it.removePrefix("folder:") }
+                fun addTo(name: String) {
+                    val n = name.trim().replace("|", "")
+                    if (n.isEmpty()) return
+                    saveFolder(n, (folderApps(n) + a.key).distinct())
+                    if ("folder:$n" !in favs) saveFavs(favs + "folder:$n")
+                    folderPick = null
+                }
+                AlertDialog(onDismissRequest = { folderPick = null }, title = { Text("Dossier pour ${a.label}") },
+                    text = {
+                        Column {
+                            existing.forEach { n -> TextButton({ addTo(n) }) { Text("📁 $n") } }
+                            TextField(newName, { newName = it }, singleLine = true, placeholder = { Text("Nouveau dossier (ex. Réseaux)") })
+                        }
+                    },
+                    confirmButton = { TextButton({ addTo(newName) }) { Text("Créer") } },
+                    dismissButton = { TextButton({ folderPick = null }) { Text("Annuler") } })
+            }
+
+            openFolder?.let { name ->
+                val inside = remember(folderTick, apps, name) { folderApps(name).mapNotNull { byKey[it] } }
+                AlertDialog(onDismissRequest = { openFolder = null }, title = { Text(name) }, confirmButton = {},
+                    text = {
+                        Column {
+                            FlowRow {
+                                inside.forEach { a ->
+                                    Column(Modifier.width(76.dp).padding(bottom = 12.dp).combinedClickable(
+                                        onClick = { openFolder = null; open(a) },
+                                        onLongClick = { saveFolder(name, folderApps(name) - a.key) }),
+                                        horizontalAlignment = Alignment.CenterHorizontally) {
+                                        a.icon?.let { Image(it, null, Modifier.size(48.dp)) }
+                                        Text(a.label, fontSize = 12.sp, maxLines = 1)
+                                    }
+                                }
+                            }
+                            Text("Appui long sur une app = la retirer du dossier", fontSize = 11.sp, color = Color.Gray)
+                        }
+                    })
+            }
+
+            folderMenu?.let { name ->
+                AlertDialog(onDismissRequest = { folderMenu = null }, title = { Text("📁 $name") }, confirmButton = {},
+                    text = {
+                        Column {
+                            val k = "folder:$name"
+                            if (favs.indexOf(k) > 0) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(k); Collections.swap(l, i, i - 1); saveFavs(l); folderMenu = null }) { Text("↑ Monter") }
+                            if (favs.indexOf(k) < favs.size - 1) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(k); Collections.swap(l, i, i + 1); saveFavs(l); folderMenu = null }) { Text("↓ Descendre") }
+                            TextButton({ saveFavs(favs - k); prefs.edit().remove("fd_$name").apply(); folderMenu = null }) { Text("🗑 Supprimer le dossier (les apps restent)") }
+                        }
+                    })
+            }
+
+            notifMenu?.let { n ->
+                var reply by remember(n.key) { mutableStateOf("") }
+                AlertDialog(onDismissRequest = { notifMenu = null }, title = { Text(n.title.ifBlank { "Notification" }) },
+                    text = {
+                        Column {
+                            Text(n.text, modifier = Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()))
+                            if (n.reply != null) TextField(reply, { reply = it }, placeholder = { Text("Répondre…") }, modifier = Modifier.padding(top = 10.dp))
+                        }
+                    },
+                    confirmButton = {
+                        Row {
+                            if (n.reply != null) TextButton({
+                                if (reply.isNotBlank()) { val ok = replyTo(ctx, n, reply); Toast.makeText(ctx, if (ok) "Envoyé ✔" else "Échec", Toast.LENGTH_SHORT).show() }
+                                notifMenu = null }) { Text("Envoyer") }
+                            TextButton({ sendPI(ctx, n.intent); NotifService.dismiss(n.key); notifMenu = null }) { Text("Ouvrir") }
+                        }
+                    },
+                    dismissButton = { TextButton({ NotifService.dismiss(n.key); notifMenu = null }) { Text("Effacer") } })
+            }
+
+            breaker?.let { (a, m) ->
+                AlertDialog(onDismissRequest = { breaker = null }, title = { Text("⏳ Petite pause ?") },
+                    text = { Text("Tu as déjà passé $m min sur ${a.label} aujourd'hui (limite : $breakerMin min).") },
+                    confirmButton = { TextButton({ breaker = null; launch(ctx, a) }) { Text("Ouvrir quand même") } },
+                    dismissButton = { TextButton({ breaker = null }) { Text("Pas maintenant") } })
             }
 
             renameApp?.let { a ->
@@ -352,17 +541,45 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
 
             if (settings) SettingsScreen(
                 th, themeI, clockI, fontI, showIcons, dblLock,
-                onTheme = { themeI = it; prefs.edit().putInt("theme", it).apply() },
+                onTheme = { themeI = it; prefs.edit().putInt("theme", it).apply(); NiaState.bump() },
                 onClock = { clockI = it; prefs.edit().putInt("clock", it).apply() },
                 onFont = { fontI = it; prefs.edit().putInt("font", it).apply() },
                 onIcons = { showIcons = it; prefs.edit().putBoolean("icons", it).apply() },
-                onDbl = { dblLock = it; prefs.edit().putBoolean("dbllock", it).apply() },
+                onDbl = { dblLock = it; prefs.edit().putBoolean("dbllock", it).putInt("g_double", if (it) 0 else 3).apply(); NiaState.bump() },
                 onLockNow = { lockNow() },
                 onClose = { settings = false },
                 act = act, apps = apps,
                 iconPack = iconPack, onIconPack = { iconPack = it; prefs.edit().putString("iconpack", it).apply() },
                 iconSize = iconSize, onIconSize = { iconSize = it; prefs.edit().putInt("iconsize", it).apply() },
                 hidden = hidden, onUnhide = { saveHidden(hidden - it) })
+        }
+    }
+}
+
+@Composable
+fun FolderRow(name: String, inside: List<App>, th: NiaTheme, font: FontFamily, sz: Int, onClick: () -> Unit, onLong: () -> Unit, badge: Int) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onLong)
+        .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size((sz + 8).dp).clip(RoundedCornerShape(10.dp)).background(th.text.copy(alpha = .15f)).padding(3.dp)) {
+            FlowRow(maxItemsInEachRow = 2) {
+                inside.take(4).forEach { a -> a.icon?.let { Image(it, null, Modifier.size(((sz + 2) / 2).dp).padding(1.dp)) } }
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Text(name, color = th.text, fontSize = 20.sp, fontFamily = font, maxLines = 1)
+        if (badge > 0) Box(Modifier.padding(start = 8.dp).size(8.dp).clip(CircleShape).background(th.accent))
+    }
+}
+
+@Composable
+fun WidgetStack(act: MainActivity, ids: List<Int>, prefs: android.content.SharedPreferences, th: NiaTheme) {
+    val ctx = LocalContext.current
+    val pager = rememberPagerState { ids.size }
+    val h = ids.maxOf { prefs.getInt("wh_$it", defaultWidgetHeight(ctx, it)) }
+    Column {
+        HorizontalPager(pager, Modifier.fillMaxWidth().height((h + 12).dp)) { page -> WidgetView(act.host, ids[page], h) }
+        Row(Modifier.fillMaxWidth().padding(end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.Center) {
+            repeat(ids.size) { i -> Box(Modifier.padding(3.dp).size(if (i == pager.currentPage) 8.dp else 6.dp).clip(CircleShape).background(if (i == pager.currentPage) th.accent else th.text.copy(alpha = .4f))) }
         }
     }
 }
@@ -429,7 +646,7 @@ fun AnalogClock(now: Date, th: NiaTheme) {
 }
 
 @Composable
-fun AppRow(a: App, big: Boolean, icons: Boolean, sz: Int, th: NiaTheme, font: FontFamily, onClick: () -> Unit, onLong: () -> Unit) {
+fun AppRow(a: App, big: Boolean, icons: Boolean, sz: Int, th: NiaTheme, font: FontFamily, onClick: () -> Unit, onLong: () -> Unit, badge: Int = 0) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onLong)
         .padding(vertical = if (big) 10.dp else 7.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icons) {
@@ -439,6 +656,7 @@ fun AppRow(a: App, big: Boolean, icons: Boolean, sz: Int, th: NiaTheme, font: Fo
             Spacer(Modifier.width(16.dp))
         }
         Text(a.label, color = th.text, fontSize = if (big) 20.sp else 16.sp, maxLines = 1, fontFamily = font)
+        if (badge > 0) Box(Modifier.padding(start = 8.dp).size(8.dp).clip(CircleShape).background(th.accent))
     }
 }
 
@@ -446,19 +664,30 @@ fun AppRow(a: App, big: Boolean, icons: Boolean, sz: Int, th: NiaTheme, font: Fo
 fun AlphabetBar(letters: List<String>, th: NiaTheme, onLetter: (String) -> Unit) {
     var h by remember { mutableIntStateOf(1) }
     var active by remember { mutableStateOf<String?>(null) }
+    var touchY by remember { mutableFloatStateOf(-1f) }
+    val density = LocalDensity.current
+    val spread = with(density) { 60.dp.toPx() }
     fun pick(y: Float) {
+        touchY = y
         if (letters.isEmpty() || h <= 0) return
         val i = ((y / h) * letters.size).toInt().coerceIn(0, letters.size - 1)
         if (letters[i] != active) { active = letters[i]; onLetter(letters[i]) }
     }
-    Box(Modifier.width(36.dp).fillMaxHeight().padding(vertical = 140.dp)) {
+    fun release() { active = null; touchY = -1f }
+    Box(Modifier.width(44.dp).fillMaxHeight().padding(vertical = 120.dp)) {
         Column(Modifier.fillMaxSize().onSizeChanged { h = it.height }
-            .pointerInput(letters) { detectVerticalDragGestures(onDragStart = { pick(it.y) }, onDragEnd = { active = null }, onDragCancel = { active = null }) { c, _ -> pick(c.position.y) } }
-            .pointerInput(letters) { detectTapGestures { pick(it.y); active = null } },
+            .pointerInput(letters) { detectVerticalDragGestures(onDragStart = { pick(it.y) }, onDragEnd = { release() }, onDragCancel = { release() }) { c, _ -> pick(c.position.y) } }
+            .pointerInput(letters) { detectTapGestures(onPress = { pick(it.y); tryAwaitRelease(); release() }) },
             verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
-            letters.forEach { l ->
-                Text(l, fontSize = if (l == active) 18.sp else 11.sp, fontWeight = if (l == active) FontWeight.Bold else FontWeight.Normal,
-                    color = if (l == active) th.accent else th.text.copy(alpha = .65f))
+            letters.forEachIndexed { i, l ->
+                val cy = (i + 0.5f) * h / letters.size
+                val f = if (touchY < 0f) 0f else kotlin.math.exp(-((cy - touchY) / spread).let { it * it })
+                Text(l, fontSize = 11.sp, fontWeight = if (l == active) FontWeight.Bold else FontWeight.Normal,
+                    color = if (l == active) th.accent else th.text.copy(alpha = .65f + .35f * f),
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = 1f + 1.4f * f; scaleY = 1f + 1.4f * f
+                        translationX = -with(density) { 34.dp.toPx() } * f
+                    })
             }
         }
     }
@@ -554,6 +783,8 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
             Section("ESSENTIEL", th)
             ActionRow("🏠 Définir Nia comme écran d'accueil par défaut") { safeStart(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }
             ActionRow("🔋 Batterie : autoriser en arrière-plan (évite les fermetures)") { safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
+
+            NiaExtraSettings(th, act, onTheme)
 
             Section("HORLOGE", th)
             FlowRow { CLOCKS.forEachIndexed { i, n -> Chip(n, i == clockI, th) { onClock(i) } } }
