@@ -80,7 +80,12 @@ object NiaLock {
 
 class LockOverlayService : Service() {
     private val rcv = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) { if (i.action == Intent.ACTION_SCREEN_OFF) { NiaLock.show(c); NiaLock.showViaNotification(c) } }
+        override fun onReceive(c: Context, i: Intent) {
+            when (i.action) {
+                Intent.ACTION_SCREEN_OFF -> { NiaLock.show(c); NiaLock.showViaNotification(c) }
+                Intent.ACTION_SCREEN_ON -> if (niaPrefs(c).getBoolean("lockscreen", false)) NiaLock.show(c)
+            }
+        }
     }
     override fun onCreate() {
         super.onCreate()
@@ -91,7 +96,7 @@ class LockOverlayService : Service() {
         try {
             ServiceCompat.startForeground(this, 7, n, if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
         } catch (_: Throwable) { stopSelf(); return }
-        ContextCompat.registerReceiver(this, rcv, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, rcv, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
     override fun onDestroy() { try { unregisterReceiver(rcv) } catch (_: Throwable) {}; super.onDestroy() }

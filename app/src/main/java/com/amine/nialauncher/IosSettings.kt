@@ -268,8 +268,9 @@ fun WallpaperPage(act: MainActivity) {
     }
     Header("Appliquer à")
     Segmented(listOf("Les deux", "Verrouillé", "Accueil"), target) { target = it }
-    fun applyWall(k: String) = p.set {
-        when (target) { 0 -> { putString("wall_home", k); putString("wall_lock", "same") }; 1 -> putString("wall_lock", k); else -> putString("wall_home", k) }
+    fun applyWall(k: String) {
+        p.set { when (target) { 0 -> { putString("wall_home", k); putString("wall_lock", "same") }; 1 -> putString("wall_lock", k); else -> putString("wall_home", k) } }
+        syncSystemWallpaper(ctx)
     }
     Header("Collection Nia")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -293,7 +294,25 @@ fun WallpaperPage(act: MainActivity) {
             }
         }
     }
-    Footer("Le fond « Écran d'accueil » s'affiche derrière tes icônes, le fond « Verrouillé » sur l'écran verrouillé Nia.")
+    Header("Cadrage et luminosité")
+    Group {
+        listOf("home" to "Écran d'accueil", "lock" to "Écran verrouillé").forEachIndexed { i, (k, n) ->
+            if (i > 0) Sep(false)
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Text(n, color = LocalSC.current.text, fontFamily = SF, fontSize = 17.sp)
+                Segmented(listOf("Haut", "Centre", "Bas"), remember(t) { p.getInt("align_$k", 1) }) { v -> p.set { putInt("align_$k", v) } }
+                var d by remember(t) { mutableFloatStateOf(p.getInt("dim_$k", 0).toFloat()) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("☀", color = LocalSC.current.sub)
+                    Slider(d, { d = it }, valueRange = 0f..70f, onValueChangeFinished = { p.set { putInt("dim_$k", d.toInt()) } }, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+                    Text("🌙", color = LocalSC.current.sub)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    Group { ToggleCell("Appliquer aussi au téléphone (accueil et écran verrouillé Oppo)", remember(t) { p.getBoolean("syncwall", true) }) { v -> p.set { putBoolean("syncwall", v) }; if (v) syncSystemWallpaper(ctx) } }
+    Footer("Activé : le fond choisi s'affiche aussi sur l'écran verrouillé d'origine d'Oppo, même sans l'écran verrouillé Nia. L'heure d'Oppo, elle, ne peut être changée que dans les réglages d'Oppo.")
 }
 
 /* ---------------- Lock screen ---------------- */
@@ -342,11 +361,12 @@ fun LockPage(act: MainActivity) {
         Thumb(lockKey, Modifier.fillMaxSize())
         Column(Modifier.align(Alignment.TopCenter).padding(top = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("jeudi 4 décembre", color = Color(color).copy(alpha = .9f), fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-            Text("09:41", color = Color(color), fontFamily = clockFont(font), fontWeight = WEIGHTS[weight.coerceIn(0, 8)], fontSize = (LOCK_SIZES[size].second * .72f).sp)
+            Text("09:41", color = Color(color), fontFamily = clockFont(font), fontWeight = WEIGHTS[weight.coerceIn(0, 8)], fontSize = (remember(t) { p.getInt("lk_px", LOCK_SIZES[size.coerceIn(0, 2)].second) } * .62f).sp)
         }
     }
     Spacer(Modifier.height(8.dp))
-    Group { Cell("Voir en vrai", "👁", IOS.blue) { NiaLock.show(ctx) } }
+    Group { Cell("Voir en vrai", "👁", IOS.blue) { NiaLock.show(ctx) }; Sep(); Cell("Changer le fond de l'écran verrouillé", "❀", IOS.cyan) { act.pickWallpaper("lock") } }
+    Footer("Astuce : sur l'écran verrouillé Nia, fais un appui long pour revenir directement ici.")
     Header("Activation")
     LockSteps(act)
     Header("Police de l'heure")
@@ -365,7 +385,16 @@ fun LockPage(act: MainActivity) {
         Slider(w, { w = it }, valueRange = 0f..8f, steps = 7, onValueChangeFinished = { p.set { putInt("lk_weight", w.toInt()) } }, modifier = Modifier.padding(horizontal = 14.dp))
     }
     Header("Taille de l'heure")
-    Segmented(LOCK_SIZES.map { it.first }, size) { i -> p.set { putInt("lk_size", i) } }
+    val px = remember(t) { p.getInt("lk_px", LOCK_SIZES[size.coerceIn(0, 2)].second) }
+    Segmented(LOCK_SIZES.map { it.first }, LOCK_SIZES.indexOfFirst { it.second == px }) { i -> p.set { putInt("lk_size", i); putInt("lk_px", LOCK_SIZES[i].second) } }
+    Group {
+        var v by remember(px) { mutableFloatStateOf(px.toFloat()) }
+        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("A", fontSize = 12.sp, color = sc.text)
+            Slider(v, { v = it }, valueRange = 50f..170f, onValueChangeFinished = { p.set { putInt("lk_px", v.toInt()) } }, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+            Text("A", fontSize = 24.sp, color = sc.text)
+        }
+    }
     Header("Couleur")
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(sc.cell).padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         LOCK_COLORS.forEach { c -> Box(Modifier.size(30.dp).clip(CircleShape).background(Color(c)).border(if (c == color) 3.dp else 1.dp, if (c == color) IOS.blue else Color(0x55888888), CircleShape)

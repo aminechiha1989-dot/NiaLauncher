@@ -59,6 +59,8 @@ fun greyIcon(b: Bitmap): Bitmap = try {
 
 fun avgColor(b: Bitmap): Int = try { Bitmap.createScaledBitmap(b, 1, 1, true).getPixel(0, 0) or 0xFF000000.toInt() } catch (_: Throwable) { 0xFF888888.toInt() }
 
+object IconCache { val map = HashMap<String, Triple<Long, Bitmap?, Bitmap?>>() }
+
 fun loadApps(ctx: Context): List<App> {
     val la = ctx.getSystemService(LauncherApps::class.java) ?: return emptyList()
     val prefs = niaPrefs(ctx)
@@ -72,10 +74,18 @@ fun loadApps(ctx: Context): List<App> {
                 val key = "${it.componentName.packageName}/${it.componentName.className}"
                 val label = prefs.getString("rn_$key", null) ?: it.label?.toString() ?: it.componentName.packageName
                 val custom = prefs.getString("ic_$key", null)?.let { c -> packs.getOrPut(c.substringBefore(":")) { IconPack.load(ctx, c.substringBefore(":")) }?.byName(c.substringAfter(":")) }
-                val base = try { it.getIcon(0) } catch (_: Throwable) { null }
-                val dr = custom ?: ip?.icon(it.componentName) ?: base
-                val raw = dr?.toRaw()
-                val mono = base?.let { b -> monoIcon(b) } ?: raw?.let { r -> greyIcon(r) }
+                val needMono = prefs.getInt("iconmode", 0) != 0
+                val stamp = (try { ctx.packageManager.getPackageInfo(it.componentName.packageName, 0).lastUpdateTime } catch (_: Throwable) { 0L }) +
+                    (prefs.getString("ic_$key", "") ?: "").hashCode() + pack.hashCode() + (if (needMono) 1 else 0)
+                val cached = IconCache.map[key]?.takeIf { c -> c.first == stamp }
+                val raw: Bitmap?; val mono: Bitmap?
+                if (cached != null) { raw = cached.second; mono = cached.third } else {
+                    val base = try { it.getIcon(0) } catch (_: Throwable) { null }
+                    val dr = custom ?: ip?.icon(it.componentName) ?: base
+                    raw = dr?.toRaw(96)
+                    mono = if (!needMono) null else base?.let { b -> monoIcon(b, 96) } ?: raw?.let { r -> greyIcon(r) }
+                    IconCache.map[key] = Triple(stamp, raw, mono)
+                }
                 App(label, it.componentName.packageName, it.componentName.className, raw?.asImageBitmap(), mono?.asImageBitmap(),
                     raw?.let { r -> avgColor(r) } ?: 0xFF888888.toInt(), it.applicationInfo.category)
             }
@@ -108,12 +118,13 @@ object HomeLayout {
     fun saveDock(p: SharedPreferences, d: List<String>) { p.edit().putString("dock", d.take(4).joinToString("|")).apply(); NiaState.bump() }
     fun folder(p: SharedPreferences, n: String) = (p.getString("fd_$n", "") ?: "").split("|").filter { it.isNotEmpty() }.toMutableList()
     fun saveFolder(p: SharedPreferences, n: String, l: List<String>) { p.edit().putString("fd_$n", l.joinToString("|")).apply(); NiaState.bump() }
-    fun span(item: String): Pair<Int, Int> = when {
-        item == "w:weather" || item == "w:music" || item == "w:screentime" -> 4 to 2
-        item.startsWith("aw:") -> 4 to 2
-        item.startsWith("w:") -> 2 to 2
-        else -> 1 to 1
-    }
+    fun base(item: String) = item.substringBefore("@")
+    /** S = petit (2x2), M = moyen (4x2), L = grand (4x4) */
+    fun size(item: String): Char = item.substringAfter("@", "").firstOrNull()
+        ?: if (base(item) in setOf("w:weather", "w:music") || item.startsWith("aw:")) 'M' else 'S'
+    fun span(item: String): Pair<Int, Int> = if (!item.startsWith("w:") && !item.startsWith("aw:")) 1 to 1
+        else when (size(item)) { 'L' -> 4 to 4; 'M' -> 4 to 2; else -> 2 to 2 }
+    fun widgetId(item: String) = item.removePrefix("aw:").substringBefore("@").toIntOrNull() ?: -1
     fun allOnHome(p: SharedPreferences): Set<String> {
         val s = HashSet<String>(); pages(p).forEach { pg -> pg.forEach { if (it.startsWith("f:")) s.addAll(folder(p, it.removePrefix("f:"))) else s.add(it) } }
         s.addAll(dock(p)); return s
@@ -168,6 +179,8 @@ object HomeLayout {
 /* ======================= Activity ======================= */
 class MainActivity : ComponentActivity() {
     val resumeTick = mutableIntStateOf(0)
+    val openPage = androidx.compose.runtime.mutableStateOf<String?>(null)
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("open")?.let { openPage.value = it } }
     lateinit var host: AppWidgetHost
     private var pendingId = -1
     private val REQ_CONFIG = 77
@@ -195,6 +208,7 @@ class MainActivity : ComponentActivity() {
             listOf("poster_bg.jpg", "wall_home.jpg", "wall_lock.jpg").forEach { File(filesDir, it).delete() }
         }
         try { getSystemService(LauncherApps::class.java).registerCallback(pkgCb, android.os.Handler(mainLooper)) } catch (_: Throwable) {}
+        intent?.getStringExtra("open")?.let { openPage.value = it }
         setContent { NiaRoot(this) }
     }
     override fun onStart() { super.onStart(); try { host.startListening() } catch (_: Throwable) {} }
@@ -253,6 +267,7 @@ class MainActivity : ComponentActivity() {
                 val scale = (dm.heightPixels.toFloat() / src.height).coerceAtMost(1f)
                 val bmp = if (scale < 1f) Bitmap.createScaledBitmap(src, (src.width * scale).toInt(), (src.height * scale).toInt(), true) else src
                 val targets = if (pickTarget == "both") listOf("home", "lock") else listOf(pickTarget)
+                val dmScale = if (pickTarget == "widget") .6f else 1f
                 targets.forEach { t ->
                     File(filesDir, "wall_$t.jpg").outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
                     WallCache.map.remove("file_$t")
@@ -260,6 +275,7 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     val ed = prefs.edit(); targets.forEach { t -> ed.putString("wall_$t", "file_$t") }; ed.apply()
                     NiaState.bump(); Toast.makeText(this, "Photo appliquée ✔", Toast.LENGTH_SHORT).show()
+                    if (pickTarget != "widget") syncSystemWallpaper(this)
                 }
             } catch (_: Throwable) { runOnUiThread { Toast.makeText(this, "Impossible de lire cette image", Toast.LENGTH_SHORT).show() } }
         }.start()
@@ -325,4 +341,20 @@ fun categoryName(c: Int): String = when (c) {
     ApplicationInfo.CATEGORY_NEWS -> "Actualités et lecture"
     ApplicationInfo.CATEGORY_MAPS -> "Voyages"
     else -> "Utilitaires"
+}
+
+
+/** Also put Nia's wallpapers on the real Android/Oppo home + lock screen, so the change is visible everywhere. */
+fun syncSystemWallpaper(ctx: Context) {
+    val p = niaPrefs(ctx)
+    if (!p.getBoolean("syncwall", true)) return
+    Thread {
+        try {
+            val home = p.getString("wall_home", "ios") ?: "ios"
+            val lock = (p.getString("wall_lock", "same") ?: "same").let { if (it == "same") home else it }
+            val wm = android.app.WallpaperManager.getInstance(ctx)
+            wallBitmap(ctx, home)?.let { wm.setBitmap(it, null, true, android.app.WallpaperManager.FLAG_SYSTEM) }
+            wallBitmap(ctx, lock)?.let { wm.setBitmap(it, null, true, android.app.WallpaperManager.FLAG_LOCK) }
+        } catch (_: Throwable) {}
+    }.start()
 }

@@ -54,7 +54,8 @@ class LockActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_FULLSCREEN)
         try { getSystemService(NotificationManager::class.java).cancel(8) } catch (_: Throwable) {}
-        setContent { BackHandler { }; IosLock(onUnlock = { unlock(it) }) }
+        setContent { BackHandler { }; IosLock(onUnlock = { unlock(it) }, onCustomize = {
+            unlock { try { startActivity(Intent(this, MainActivity::class.java).putExtra("open", "lock").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {} } }) }
     }
     private fun unlock(after: (() -> Unit)?) {
         val km = getSystemService(KeyguardManager::class.java)
@@ -67,12 +68,14 @@ class LockActivity : ComponentActivity() {
 }
 
 @Composable
-fun IosLock(onUnlock: ((() -> Unit)?) -> Unit) {
+fun IosLock(onUnlock: ((() -> Unit)?) -> Unit, onCustomize: () -> Unit = {}) {
     val ctx = LocalContext.current
     val p = remember { niaPrefs(ctx) }
     val font = clockFont(p.getInt("lk_font", 0))
     val weight = WEIGHTS[p.getInt("lk_weight", 6).coerceIn(0, WEIGHTS.size - 1)]
-    val size = LOCK_SIZES[p.getInt("lk_size", 1).coerceIn(0, 2)].second
+    val size = p.getInt("lk_px", LOCK_SIZES[p.getInt("lk_size", 1).coerceIn(0, 2)].second)
+    val dim = p.getInt("dim_lock", 0) / 100f
+    val align = when (p.getInt("align_lock", 1)) { 0 -> Alignment.TopCenter; 2 -> Alignment.BottomCenter; else -> Alignment.Center }
     val color = Color(p.getInt("lk_color", LOCK_COLORS[0]))
     val showWidgets = p.getBoolean("lk_widgets", true); val showNotifs = p.getBoolean("lk_notifs", true); val showButtons = p.getBoolean("lk_buttons", true)
     val msg = p.getString("lk_msg", "") ?: ""
@@ -89,8 +92,9 @@ fun IosLock(onUnlock: ((() -> Unit)?) -> Unit) {
 
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {
         detectVerticalDragGestures(onDragEnd = { if (drag < -140f) onUnlock(null); drag = 0f }) { _, d -> drag += d }
-    }) {
-        wall?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    }.pointerInput(Unit) { androidx.compose.foundation.gestures.detectTapGestures(onLongPress = { onCustomize() }) }) {
+        wall?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = align) }
+        if (dim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x55000000), Color.Transparent, Color.Transparent, Color(0x66000000)))))
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("🔒", fontSize = 16.sp, modifier = Modifier.padding(top = 10.dp))
@@ -115,7 +119,7 @@ fun IosLock(onUnlock: ((() -> Unit)?) -> Unit) {
                     try { ctx.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) { onUnlock { safeStart(ctx, Intent(MediaStore.ACTION_IMAGE_CAPTURE)) } }
                 }, CircleShape, tint = true) { Text("📷", fontSize = 20.sp, modifier = Modifier.align(Alignment.Center)) }
             }
-            Text("Balayez vers le haut pour ouvrir", color = Color.White.copy(alpha = .75f), fontFamily = SF, fontSize = 13.sp)
+            Text("Balayez vers le haut pour ouvrir · appui long pour personnaliser", color = Color.White.copy(alpha = .75f), fontFamily = SF, fontSize = 13.sp)
             Box(Modifier.padding(top = 8.dp, bottom = 10.dp).size(134.dp, 5.dp).clip(CircleShape).background(Color.White))
         }
     }

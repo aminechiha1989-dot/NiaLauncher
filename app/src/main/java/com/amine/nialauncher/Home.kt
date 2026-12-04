@@ -102,7 +102,9 @@ fun NiaRoot(act: MainActivity) {
     LaunchedEffect(tick / 1000) { while (true) { withContext(Dispatchers.IO) { Weather.refresh(ctx) }; NiaState.bump(); delay(30 * 60_000L) } }
     var settingsPage by remember { mutableStateOf<String?>(null) }
     var welcome by remember { mutableStateOf(!p.getBoolean("onboarded", false)) }
-    LaunchedEffect(act.resumeTick.intValue) { if (act.resumeTick.intValue > 1) settingsPage = null }
+    LaunchedEffect(act.resumeTick.intValue) { if (act.resumeTick.intValue > 1 && act.openPage.value == null) settingsPage = null }
+    val openReq = act.openPage.value
+    LaunchedEffect(openReq) { if (openReq != null) { settingsPage = openReq; welcome = false; act.openPage.value = null } }
 
     CompositionLocalProvider(LocalUi provides ui) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -203,7 +205,7 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
     }
     fun removeFromHome(item: String) {
         val pg = HomeLayout.pages(p); val dk = HomeLayout.dock(p)
-        if (item.startsWith("aw:")) act.removeWidget(item.removePrefix("aw:").toIntOrNull() ?: -1)
+        if (item.startsWith("aw:")) act.removeWidget(HomeLayout.widgetId(item))
         if (item.startsWith("f:")) p.edit().remove("fd_${item.removePrefix("f:")}").apply()
         pg.forEach { it.remove(item) }; dk.remove(item)
         HomeLayout.savePages(p, pg); HomeLayout.saveDock(p, dk)
@@ -228,8 +230,10 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
     val libraryFrac = if (pages.isEmpty()) 1f else ((pager.currentPage + pager.currentPageOffsetFraction) - (pages.size - 1)).coerceIn(0f, 1f)
 
     Box(Modifier.fillMaxSize()) {
-        wall?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .45f * libraryFrac + (if (spotlight || openFolder != null) .35f else 0f))))
+        val hAlign = remember(tick) { when (p.getInt("align_home", 1)) { 0 -> Alignment.TopCenter; 2 -> Alignment.BottomCenter; else -> Alignment.Center } }
+        val hDim = remember(tick) { p.getInt("dim_home", 0) / 100f }
+        wall?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = hAlign) }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = hDim + .45f * libraryFrac + (if (spotlight || openFolder != null) .35f else 0f))))
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
             if (edit) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Glass(Modifier.size(38.dp).clickable { addWidget = true }, CircleShape) { Text("＋", color = Color.White, fontSize = 20.sp, modifier = Modifier.align(Alignment.Center)) }
@@ -297,6 +301,28 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
             Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(if (selected == null) "Touche une icône pour la choisir, puis touche l'endroit où la mettre" else "Touche l'endroit où la placer (autre icône, dossier, dock ou espace vide)",
                     color = Color.White, fontFamily = SF, fontSize = 13.sp, textAlign = TextAlign.Center)
+                val selW = selected
+                if (selW != null && (selW.startsWith("w:") || selW.startsWith("aw:"))) {
+                    fun replaceItem(n: String) { val pg = HomeLayout.pages(p); pg.forEach { page -> val i = page.indexOf(selW); if (i >= 0) page[i] = n }; HomeLayout.savePages(p, pg); selected = n }
+                    val b = HomeLayout.base(selW); val sz = HomeLayout.size(selW)
+                    Text("Taille", color = Color.White.copy(alpha = .7f), fontFamily = SF, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                    Row(Modifier.padding(top = 4.dp)) { listOf('S' to "Petit", 'M' to "Moyen", 'L' to "Grand").forEach { (k, n) -> EditChip(if (sz == k) "● $n" else n) { replaceItem("$b@$k") } } }
+                    if (selW.startsWith("w:")) {
+                        val st = p.getInt("ws_$b", 0)
+                        Text("Fond", color = Color.White.copy(alpha = .7f), fontFamily = SF, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                        Row(Modifier.padding(top = 4.dp)) {
+                            listOf(0 to "Couleur", 1 to "Verre", 2 to "Photo").forEach { (k, n) -> EditChip(if (st == k) "● $n" else n) {
+                                p.edit().putInt("ws_$b", k).apply(); NiaState.bump()
+                                if (k == 2 && !java.io.File(ctx.filesDir, "wall_widget.jpg").exists()) act.pickWallpaper("widget") } }
+                            if (st == 2) EditChip("🖼 Changer") { act.pickWallpaper("widget") }
+                        }
+                        if (b == "w:clock") {
+                            val m = p.getInt("clockw_model", 0)
+                            Text("Modèle", color = Color.White.copy(alpha = .7f), fontFamily = SF, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                            FlowRow(Modifier.padding(top = 4.dp)) { CLOCK_MODELS.forEachIndexed { i, n -> EditChip(if (m == i) "● $n" else n) { p.edit().putInt("clockw_model", i).apply(); NiaState.bump() } } }
+                        }
+                    }
+                }
                 if (selected != null) Row(Modifier.padding(top = 8.dp)) {
                     val s = selected!!
                     if (!s.contains(":")) EditChip("📁 Nouveau dossier") {
@@ -371,8 +397,7 @@ fun HomeGrid(items: List<String>, byKey: Map<String, App>, counts: Map<String, I
         val cellW = maxWidth / 4
         val cellH = ui.iconSize.dp + (if (ui.labels) 30.dp else 16.dp)
         // place items in a 4-column grid
-        val occ = ArrayList<BooleanArray>()
-        val placed = items.map { item ->
+        val placed = remember(items.joinToString("|")) { val occ = ArrayList<BooleanArray>(); items.map { item ->
             val (w, h) = HomeLayout.span(item)
             var r = 0; var c = 0
             outer@ while (true) {
@@ -388,7 +413,7 @@ fun HomeGrid(items: List<String>, byKey: Map<String, App>, counts: Map<String, I
             }
             for (rr in r until r + h) for (cc in c until c + w) occ[rr][cc] = true
             Triple(item, r, c)
-        }
+        } }
         placed.forEachIndexed { idx, (item, r, c) ->
             val (w, h) = HomeLayout.span(item)
             Box(Modifier.offset(cellW * c, cellH * r).size(cellW * w, cellH * h), contentAlignment = Alignment.TopCenter) {
@@ -468,17 +493,37 @@ fun FolderOverlay(name: String, byKey: Map<String, App>, counts: Map<String, Int
 }
 
 /* ======================= Built-in widgets ======================= */
+val CLOCK_MODELS = listOf("Classique", "Sombre", "Numérique", "Empilé", "Minimal")
+
 @Composable
 fun BuiltInWidget(item: String, act: MainActivity, onOpenApp: (App) -> Unit) {
-    when (item) {
-        "w:weather" -> WeatherWidget()
-        "w:calendar" -> CalendarWidget()
-        "w:battery" -> BatteryWidget()
-        "w:clock" -> ClockWidget()
-        "w:music" -> MusicWidget()
-        else -> if (item.startsWith("aw:")) AndroidWidget(act.host, item.removePrefix("aw:").toIntOrNull() ?: -1)
-        else Glass(Modifier.fillMaxSize()) {}
+    val size = HomeLayout.size(item)
+    when (HomeLayout.base(item)) {
+        "w:weather" -> WeatherWidget(size)
+        "w:calendar" -> CalendarWidget(size)
+        "w:battery" -> BatteryWidget(size)
+        "w:clock" -> ClockWidget(size)
+        "w:music" -> MusicWidget(size)
+        else -> if (item.startsWith("aw:")) AndroidWidget(act.host, HomeLayout.widgetId(item)) else Glass(Modifier.fillMaxSize()) {}
     }
+}
+
+/** Widget background: 0 = its own colour, 1 = Liquid Glass, 2 = your photo. Content gets `true` when it sits on a dark background. */
+@Composable
+fun WidgetFrame(base: String, default: Brush?, defaultDark: Boolean, content: @Composable BoxScope.(Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val tick = NiaState.tick.intValue
+    val style = remember(tick) { niaPrefs(ctx).getInt("ws_$base", 0) }
+    val shape = RoundedCornerShape(24.dp)
+    if (style == 2) {
+        val img by produceState<ImageBitmap?>(WallCache.map["file_widget"]?.asImageBitmap(), tick) { value = withContext(Dispatchers.Default) { wallBitmap(ctx, "file_widget")?.asImageBitmap() } }
+        Box(Modifier.fillMaxSize().clip(shape).background(Color(0xFF333333))) {
+            img?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color(0x77000000)))))
+            content(true)
+        }
+    } else if (style == 1 || default == null) Glass(Modifier.fillMaxSize(), shape) { content(true) }
+    else Box(Modifier.fillMaxSize().clip(shape).background(default)) { content(defaultDark) }
 }
 
 @Composable
@@ -492,7 +537,7 @@ fun AndroidWidget(host: AppWidgetHost, id: Int) {
 }
 
 @Composable
-fun WeatherWidget() {
+fun WeatherWidget(size: Char) {
     val ctx = LocalContext.current
     val p = remember { niaPrefs(ctx) }
     val tick = NiaState.tick.intValue
@@ -501,39 +546,37 @@ fun WeatherWidget() {
     val code = remember(tick) { p.getInt("w_code", 0) }
     val night = Calendar.getInstance().get(Calendar.HOUR_OF_DAY).let { it < 6 || it >= 19 }
     val bg = if (night) listOf(Color(0xFF0F1C3F), Color(0xFF2B3A67)) else when (code) { 0, 1 -> listOf(Color(0xFF2E7CF6), Color(0xFF68B5FF)); 2, 3 -> listOf(Color(0xFF5B7DA6), Color(0xFF8FA9C6)); else -> listOf(Color(0xFF4C5E77), Color(0xFF7A8BA1)) }
-    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(Brush.verticalGradient(bg)).padding(14.dp)) {
-        if (city.isBlank()) Column { Text("Météo", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 15.sp); Text("Touche pour choisir ta ville", color = Color.White.copy(alpha = .85f), fontFamily = SF, fontSize = 13.sp) }
-        else Row(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f)) {
-                Text(city + " ➤", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
-                Text(if (has) "${p.getInt("w_temp", 0)}°" else "--°", color = Color.White, fontFamily = SF, fontWeight = FontWeight.Light, fontSize = 44.sp)
-            }
-            Column(horizontalAlignment = Alignment.End, modifier = Modifier.align(Alignment.Bottom)) {
-                Text(Weather.emoji(code), fontSize = 22.sp)
-                Text(Weather.words(code), color = Color.White, fontFamily = SF, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                if (has) Text("H:${p.getInt("w_max", 0)}°  B:${p.getInt("w_min", 0)}°", color = Color.White, fontFamily = SF, fontSize = 12.sp)
-            }
+    val big = size == 'L'
+    WidgetFrame("w:weather", Brush.verticalGradient(bg), true) { _ ->
+        Column(Modifier.fillMaxSize().padding(14.dp)) {
+            if (city.isBlank()) { Text("Météo", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 15.sp); Text("Touche pour choisir ta ville", color = Color.White.copy(alpha = .85f), fontFamily = SF, fontSize = 13.sp); return@Column }
+            Text("$city ➤", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = if (big) 20.sp else 15.sp, maxLines = 1)
+            Text(if (has) "${p.getInt("w_temp", 0)}°" else "--°", color = Color.White, fontFamily = SF, fontWeight = FontWeight.Light,
+                fontSize = when (size) { 'L' -> 84.sp; 'M' -> 44.sp; else -> 38.sp }, lineHeight = when (size) { 'L' -> 88.sp; else -> 46.sp })
+            Spacer(Modifier.weight(1f))
+            Text("${Weather.emoji(code)}  ${Weather.words(code)}", color = Color.White, fontFamily = SF, fontWeight = FontWeight.Medium, fontSize = if (big) 18.sp else 13.sp, maxLines = 1)
+            if (has) Text("H:${p.getInt("w_max", 0)}°  B:${p.getInt("w_min", 0)}°", color = Color.White, fontFamily = SF, fontSize = if (big) 16.sp else 12.sp)
         }
     }
 }
 
 @Composable
-fun CalendarWidget() {
+fun CalendarWidget(size: Char) {
     val ctx = LocalContext.current
     var now by remember { mutableStateOf(Date()) }
-    val events by produceState(emptyList<Pair<String, Long>>()) { while (true) { value = withContext(Dispatchers.IO) { nextEvents(ctx, 2) }; now = Date(); delay(5 * 60_000L) } }
-    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(Color.White).clickable {
-        safeStart(ctx, Intent(Intent.ACTION_VIEW, android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build())) }.padding(12.dp)) {
-        Column {
-            Text(SimpleDateFormat("EEEE", Locale.FRANCE).format(now).uppercase(), color = IOS.red, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 11.sp)
-            Text(SimpleDateFormat("d", Locale.FRANCE).format(now), color = Color.Black, fontFamily = SF, fontWeight = FontWeight.Light, fontSize = 38.sp, lineHeight = 40.sp)
-            if (events.isEmpty()) Text("Aucun événement aujourd'hui", color = Color(0xFF8E8E93), fontFamily = SF, fontSize = 11.sp)
-            events.take(2).forEach { (t, b) ->
+    val events by produceState(emptyList<Pair<String, Long>>()) { while (true) { value = withContext(Dispatchers.IO) { nextEvents(ctx, 5) }; now = Date(); delay(5 * 60_000L) } }
+    WidgetFrame("w:calendar", Brush.verticalGradient(listOf(Color.White, Color.White)), false) { dark ->
+        val fg = if (dark) Color.White else Color.Black; val sub = if (dark) Color.White.copy(alpha = .75f) else Color(0xFF8E8E93)
+        Column(Modifier.fillMaxSize().clickable { safeStart(ctx, Intent(Intent.ACTION_VIEW, android.provider.CalendarContract.CONTENT_URI.buildUpon().appendPath("time").build())) }.padding(12.dp)) {
+            Text(SimpleDateFormat("EEEE", Locale.FRANCE).format(now).uppercase(), color = IOS.red, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = if (size == 'L') 15.sp else 11.sp)
+            Text(SimpleDateFormat("d", Locale.FRANCE).format(now), color = fg, fontFamily = SF, fontWeight = FontWeight.Light, fontSize = if (size == 'L') 64.sp else 38.sp, lineHeight = if (size == 'L') 66.sp else 40.sp)
+            if (events.isEmpty()) Text("Aucun événement", color = sub, fontFamily = SF, fontSize = 11.sp)
+            events.take(when (size) { 'L' -> 5; 'M' -> 2; else -> 2 }).forEach { (t, b) ->
                 Row(Modifier.padding(top = 3.dp)) {
                     Box(Modifier.width(3.dp).height(26.dp).clip(RoundedCornerShape(2.dp)).background(IOS.purple))
                     Column(Modifier.padding(start = 5.dp)) {
-                        Text(t, color = Color.Black, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1)
-                        Text(SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(b)), color = Color(0xFF8E8E93), fontFamily = SF, fontSize = 10.sp)
+                        Text(t, color = fg, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, maxLines = 1)
+                        Text(SimpleDateFormat("EEE HH:mm", Locale.FRANCE).format(Date(b)), color = sub, fontFamily = SF, fontSize = 10.sp)
                     }
                 }
             }
@@ -556,40 +599,77 @@ fun rememberBattery(): Pair<Int, Boolean> {
 }
 
 @Composable
-fun BatteryWidget() {
+fun BatteryWidget(size: Char) {
     val (lvl, charging) = rememberBattery()
     val col = if (lvl <= 20 && !charging) IOS.red else IOS.green
-    Glass(Modifier.fillMaxSize()) {
-        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+    val ring = when (size) { 'L' -> 160.dp; 'M' -> 88.dp; else -> 72.dp }
+    WidgetFrame("w:battery", null, true) { _ ->
+        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(72.dp)) {
-                    drawArc(Color.White.copy(alpha = .2f), 0f, 360f, false, style = Stroke(9f, cap = StrokeCap.Round))
-                    drawArc(col, -90f, 360f * lvl / 100f, false, style = Stroke(9f, cap = StrokeCap.Round))
+                Canvas(Modifier.size(ring)) {
+                    drawArc(Color.White.copy(alpha = .2f), 0f, 360f, false, style = Stroke(ring.toPx() / 9f, cap = StrokeCap.Round))
+                    drawArc(col, -90f, 360f * lvl / 100f, false, style = Stroke(ring.toPx() / 9f, cap = StrokeCap.Round))
                 }
-                Text(if (charging) "⚡" else "📱", fontSize = 22.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (charging) "⚡" else "📱", fontSize = if (size == 'L') 34.sp else 20.sp)
+                    if (size == 'S') Text("$lvl %", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
             }
-            Text("$lvl %", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.padding(top = 6.dp))
+            if (size != 'S') Column(Modifier.padding(start = 18.dp)) {
+                Text("$lvl %", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = if (size == 'L') 40.sp else 28.sp)
+                Text(if (charging) "En charge" else "Téléphone", color = Color.White.copy(alpha = .75f), fontFamily = SF, fontSize = 14.sp)
+            }
         }
     }
 }
 
 @Composable
-fun ClockWidget() {
+fun ClockWidget(size: Char) {
+    val ctx = LocalContext.current
+    val tick = NiaState.tick.intValue
+    val model = remember(tick) { niaPrefs(ctx).getInt("clockw_model", 0) }
     var now by remember { mutableStateOf(Calendar.getInstance()) }
     LaunchedEffect(Unit) { while (true) { now = Calendar.getInstance(); delay(1000) } }
-    Box(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(Color(0xFF1C1C1E)), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize(.82f)) {
-            val r = size.minDimension / 2; val c = center
-            drawCircle(Color.White, r)
-            for (i in 0 until 60) { val a = Math.toRadians(i * 6.0 - 90); val l = if (i % 5 == 0) .86f else .92f
-                drawLine(Color.Black.copy(alpha = if (i % 5 == 0) .9f else .35f), Offset(c.x + r * l * cos(a).toFloat(), c.y + r * l * sin(a).toFloat()),
-                    Offset(c.x + r * .96f * cos(a).toFloat(), c.y + r * .96f * sin(a).toFloat()), if (i % 5 == 0) 3f else 1.5f) }
-            fun hand(v: Float, per: Float, len: Float, w: Float, col: Color) { val a = Math.toRadians(v / per * 360.0 - 90)
-                drawLine(col, c, Offset(c.x + r * len * cos(a).toFloat(), c.y + r * len * sin(a).toFloat()), w, StrokeCap.Round) }
-            val h = now.get(Calendar.HOUR) + now.get(Calendar.MINUTE) / 60f; val m = now.get(Calendar.MINUTE) + now.get(Calendar.SECOND) / 60f
-            hand(h, 12f, .5f, 9f, Color.Black); hand(m, 60f, .75f, 6f, Color.Black); hand(now.get(Calendar.SECOND).toFloat(), 60f, .82f, 2.5f, IOS.orange)
-            drawCircle(IOS.orange, 5f)
+    val fmt = { f: String -> SimpleDateFormat(f, Locale.FRANCE).format(now.time) }
+    val faceBg = if (model == 1) Brush.verticalGradient(listOf(Color(0xFF1C1C1E), Color(0xFF000000))) else Brush.verticalGradient(listOf(Color(0xFF1C1C1E), Color(0xFF2C2C2E)))
+    WidgetFrame("w:clock", faceBg, true) { _ ->
+        when (model) {
+            2 -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {   // numérique
+                Text(fmt("HH:mm"), color = Color.White, fontFamily = SF, fontWeight = FontWeight.Bold, fontSize = when (size) { 'L' -> 96.sp; 'M' -> 64.sp; else -> 44.sp })
+                Text(fmt("EEEE d MMMM").replaceFirstChar { it.uppercase() }, color = Color.White.copy(alpha = .8f), fontFamily = SF, fontSize = if (size == 'S') 11.sp else 15.sp)
+            }
+            3 -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {   // empilé
+                val fs = when (size) { 'L' -> 110.sp; 'M' -> 58.sp; else -> 52.sp }
+                Text(fmt("HH"), color = Color.White, fontFamily = SF, fontWeight = FontWeight.Black, fontSize = fs, lineHeight = fs)
+                Text(fmt("mm"), color = IOS.orange, fontFamily = SF, fontWeight = FontWeight.Black, fontSize = fs, lineHeight = fs)
+            }
+            4 -> Text(fmt("HH:mm"), color = Color.White, fontFamily = SF, fontWeight = FontWeight.Thin, fontSize = when (size) { 'L' -> 110.sp; 'M' -> 72.sp; else -> 50.sp },
+                modifier = Modifier.align(Alignment.Center))
+            else -> Row(Modifier.fillMaxSize().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                AnalogFace(now, model == 1, Modifier.fillMaxHeight().aspectRatio(1f))
+                if (size == 'M') Column(Modifier.padding(start = 16.dp)) {
+                    Text(fmt("HH:mm"), color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 40.sp)
+                    Text(fmt("EEEE d MMM").replaceFirstChar { it.uppercase() }, color = Color.White.copy(alpha = .75f), fontFamily = SF, fontSize = 14.sp)
+                }
+            }
         }
+    }
+}
+
+@Composable
+fun AnalogFace(now: Calendar, darkFace: Boolean, modifier: Modifier) {
+    Canvas(modifier) {
+        val r = size.minDimension / 2; val c = center
+        val face = if (darkFace) Color(0xFF111111) else Color.White; val ink = if (darkFace) Color.White else Color.Black
+        drawCircle(face, r)
+        for (i in 0 until 60) { val a = Math.toRadians(i * 6.0 - 90); val l = if (i % 5 == 0) .86f else .92f
+            drawLine(ink.copy(alpha = if (i % 5 == 0) .9f else .35f), Offset(c.x + r * l * cos(a).toFloat(), c.y + r * l * sin(a).toFloat()),
+                Offset(c.x + r * .96f * cos(a).toFloat(), c.y + r * .96f * sin(a).toFloat()), if (i % 5 == 0) r / 30f else r / 60f) }
+        fun hand(v: Float, per: Float, len: Float, w: Float, col: Color) { val a = Math.toRadians(v / per * 360.0 - 90)
+            drawLine(col, c, Offset(c.x + r * len * cos(a).toFloat(), c.y + r * len * sin(a).toFloat()), w, StrokeCap.Round) }
+        val h = now.get(Calendar.HOUR) + now.get(Calendar.MINUTE) / 60f; val m = now.get(Calendar.MINUTE) + now.get(Calendar.SECOND) / 60f
+        hand(h, 12f, .5f, r / 9f, ink); hand(m, 60f, .75f, r / 14f, ink); hand(now.get(Calendar.SECOND).toFloat(), 60f, .82f, r / 40f, IOS.orange)
+        drawCircle(IOS.orange, r / 18f)
     }
 }
 
@@ -607,29 +687,35 @@ fun rememberMedia(): MediaInfo {
                         c?.playbackState?.state == PlaybackState.STATE_PLAYING)
                 } else MediaInfo(null, "", "", false)
             } catch (_: Throwable) { MediaInfo(null, "", "", false) }
-            delay(2000)
+            delay(2500)
         }
     }
     return v
 }
 
 @Composable
-fun MusicWidget() {
+fun MusicWidget(size: Char) {
     val ctx = LocalContext.current
     val m = rememberMedia()
-    Glass(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxSize().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(IOS.pink, IOS.orange))), contentAlignment = Alignment.Center) { Text("♫", fontSize = 28.sp, color = Color.White) }
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(m.title.ifBlank { "Aucune musique" }, color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
-                Text(if (m.ctrl == null && !NotifService.enabled(ctx)) "Autorise les notifications dans Réglages" else m.artist, color = Color.White.copy(alpha = .7f), fontFamily = SF, fontSize = 13.sp, maxLines = 1)
-                Row(Modifier.padding(top = 6.dp)) {
-                    Text("⏮", fontSize = 22.sp, color = Color.White, modifier = Modifier.clickable { m.ctrl?.transportControls?.skipToPrevious() }.padding(horizontal = 8.dp))
-                    Text(if (m.playing) "⏸" else "▶", fontSize = 22.sp, color = Color.White, modifier = Modifier.clickable { if (m.playing) m.ctrl?.transportControls?.pause() else m.ctrl?.transportControls?.play() }.padding(horizontal = 8.dp))
-                    Text("⏭", fontSize = 22.sp, color = Color.White, modifier = Modifier.clickable { m.ctrl?.transportControls?.skipToNext() }.padding(horizontal = 8.dp))
-                }
+    WidgetFrame("w:music", null, true) { _ ->
+        val art = when (size) { 'L' -> 140.dp; 'M' -> 64.dp; else -> 52.dp }
+        val content = @Composable {
+            Box(Modifier.size(art).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(listOf(IOS.pink, IOS.orange))), contentAlignment = Alignment.Center) { Text("♫", fontSize = (art.value / 2.4f).sp, color = Color.White) }
+        }
+        val info = @Composable {
+            Text(m.title.ifBlank { "Aucune musique" }, color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = if (size == 'L') 20.sp else 15.sp, maxLines = 1)
+            Text(if (m.ctrl == null && !NotifService.enabled(ctx)) "Autorise les notifications dans Réglages" else m.artist, color = Color.White.copy(alpha = .7f), fontFamily = SF, fontSize = 13.sp, maxLines = 1)
+            Row(Modifier.padding(top = 6.dp)) {
+                val fs = if (size == 'L') 30.sp else 22.sp
+                Text("⏮", fontSize = fs, color = Color.White, modifier = Modifier.clickable { m.ctrl?.transportControls?.skipToPrevious() }.padding(horizontal = 8.dp))
+                Text(if (m.playing) "⏸" else "▶", fontSize = fs, color = Color.White, modifier = Modifier.clickable { if (m.playing) m.ctrl?.transportControls?.pause() else m.ctrl?.transportControls?.play() }.padding(horizontal = 8.dp))
+                Text("⏭", fontSize = fs, color = Color.White, modifier = Modifier.clickable { m.ctrl?.transportControls?.skipToNext() }.padding(horizontal = 8.dp))
             }
         }
+        if (size == 'L') Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) { content(); Spacer(Modifier.height(10.dp)); info() }
+        else if (size == 'S') Column(Modifier.fillMaxSize().padding(10.dp)) { content(); Text(m.title.ifBlank { "Musique" }, color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+            Text(if (m.playing) "⏸" else "▶", fontSize = 20.sp, color = Color.White, modifier = Modifier.clickable { if (m.playing) m.ctrl?.transportControls?.pause() else m.ctrl?.transportControls?.play() }) }
+        else Row(Modifier.fillMaxSize().padding(14.dp), verticalAlignment = Alignment.CenterVertically) { content(); Column(Modifier.weight(1f).padding(horizontal = 12.dp)) { info() } }
     }
 }
 
@@ -646,7 +732,8 @@ fun WidgetGallery(act: MainActivity, onDone: () -> Unit) {
         LazyColumn(Modifier.padding(horizontal = 18.dp).heightIn(max = 620.dp)) {
             item { Text("Widgets", color = Color.White, fontFamily = SF, fontWeight = FontWeight.Bold, fontSize = 28.sp, modifier = Modifier.padding(bottom = 10.dp)) }
             item { Text("WIDGETS NIA", color = IOS.gray, fontFamily = SF, fontSize = 12.sp, modifier = Modifier.padding(vertical = 6.dp)) }
-            items(listOf("w:weather" to "🌤 Météo (large)", "w:calendar" to "📅 Calendrier", "w:battery" to "🔋 Batteries", "w:clock" to "🕒 Horloge", "w:music" to "🎵 Musique (large)")) { (k, n) ->
+            item { Text("Après l'ajout : appui long sur le fond › touche le widget pour changer sa taille, son fond (couleur, verre, photo) et le modèle d'horloge.", color = IOS.gray, fontFamily = SF, fontSize = 12.sp) }
+            items(listOf("w:weather" to "🌤 Météo", "w:calendar" to "📅 Calendrier", "w:battery" to "🔋 Batteries", "w:clock" to "🕒 Horloge", "w:music" to "🎵 Musique")) { (k, n) ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xFF2C2C2E)).clickable { addBuiltIn(k) }.padding(14.dp)) {
                     Text(n, color = Color.White, fontFamily = SF, fontSize = 16.sp, modifier = Modifier.weight(1f)); Text("＋", color = IOS.blue, fontSize = 18.sp)
                 }

@@ -46,7 +46,7 @@ fun clockFont(i: Int) = CLOCK_FONTS[i.coerceIn(0, CLOCK_FONTS.size - 1)].second
 val WEIGHTS = listOf(FontWeight.Thin, FontWeight.ExtraLight, FontWeight.Light, FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold, FontWeight.ExtraBold, FontWeight.Black)
 
 /* ======================= Wallpapers ======================= */
-val SCENES = listOf("ios" to "Liquid", "aurora" to "Aurore", "sunset" to "Couchant", "mountain" to "Montagne", "night" to "Nuit",
+val SCENES = listOf("ios" to "Liquid", "bloom" to "Fleur", "glass" to "Verre clair", "skyline" to "Ville", "beach" to "Plage", "aurora" to "Aurore", "sunset" to "Couchant", "mountain" to "Montagne", "night" to "Nuit",
     "ocean" to "Océan", "dunes" to "Dunes", "forest" to "Forêt", "pastel" to "Pastel", "neon" to "Néon", "black" to "Noir")
 
 object WallCache { val map = HashMap<String, Bitmap>() }
@@ -75,6 +75,38 @@ fun makeScene(ctx: Context, kind: String): Bitmap {
     }
     when (kind) {
         "ios" -> { grad(0xFF0B1E4A, 0xFF1A0F3D, 0xFF05060F); glow(w * .2f, h * .25f, w * .9f, 0xCC2F6BFF); glow(w * .9f, h * .45f, w * .8f, 0xBBB14CFF); glow(w * .4f, h * .85f, w * .9f, 0xAA00C6FF) }
+        "bloom" -> {
+            grad(0xFF0A0A12, 0xFF120A1E, 0xFF000000)
+            val cols = listOf(0xCCFF2D55, 0xCCFF9500, 0xCCAF52DE, 0xCC0A84FF, 0xCC30B0C7, 0xCCFFCC00)
+            val q = Paint(Paint.ANTI_ALIAS_FLAG).apply { maskFilter = BlurMaskFilter(w * .04f, BlurMaskFilter.Blur.NORMAL) }
+            for (i in 0 until 12) {
+                val a = Math.toRadians(i * 30.0); q.color = cols[i % cols.size].toInt()
+                c.save(); c.rotate(i * 30f, w * .5f, h * .55f)
+                c.drawOval(w * .5f - w * .09f, h * .55f - w * .52f, w * .5f + w * .09f, h * .55f, q); c.restore()
+                if (a > 99) break
+            }
+            glow(w * .5f, h * .55f, w * .25f, 0xFFFFFFFF)
+        }
+        "glass" -> { grad(0xFFE8EEF7, 0xFFD6E0F0, 0xFFC4D2EA); glow(w * .2f, h * .2f, w * .7f, 0x99A0C4FF); glow(w * .85f, h * .5f, w * .7f, 0x88E0B0FF); glow(w * .3f, h * .85f, w * .8f, 0x88B0F0E0) }
+        "skyline" -> {
+            grad(0xFF0B1026, 0xFF2B1B4D, 0xFFB0426A, y1 = h * .7f)
+            glow(w * .5f, h * .7f, w * .7f, 0x88FF7A59)
+            val r = java.util.Random(4); var x = 0f; val q = Paint(Paint.ANTI_ALIAS_FLAG)
+            while (x < w) { val bw = w * (.06f + r.nextFloat() * .08f); val bh = h * (.12f + r.nextFloat() * .28f)
+                q.color = 0xFF0A0A14.toInt(); c.drawRect(x, h * .78f - bh, x + bw, h, q)
+                q.color = 0xAAFFD27A.toInt(); var wy = h * .78f - bh + 8f
+                while (wy < h * .9f) { var wx = x + 4f; while (wx < x + bw - 6f) { if (r.nextFloat() > .55f) c.drawRect(wx, wy, wx + 4f, wy + 6f, q); wx += 9f }; wy += 12f }
+                x += bw + 2f }
+            q.color = 0xFF05050A.toInt(); c.drawRect(0f, h * .9f, w, h, q)
+        }
+        "beach" -> {
+            grad(0xFF7FD3FF, 0xFFBDEBFF, y1 = h * .5f)
+            p.color = 0xFF1A8FC9.toInt(); c.drawRect(0f, h * .5f, w, h * .68f, p)
+            p.shader = LinearGradient(0f, h * .5f, 0f, h * .68f, intArrayOf(0xFF2BB3E6.toInt(), 0xFF0E7DB8.toInt()), null, Shader.TileMode.CLAMP); c.drawRect(0f, h * .5f, w, h * .68f, p); p.shader = null
+            p.color = 0xCCFFFFFF.toInt(); c.drawPath(Path().apply { moveTo(0f, h * .68f); cubicTo(w * .3f, h * .64f, w * .6f, h * .72f, w, h * .66f); lineTo(w, h * .7f); cubicTo(w * .6f, h * .76f, w * .3f, h * .68f, 0f, h * .72f); close() }, p)
+            grad(0xFFF3DDB3, 0xFFE2C08A, y0 = h * .7f)
+            glow(w * .8f, h * .15f, w * .25f, 0xFFFFF6D5)
+        }
         "aurora" -> { grad(0xFF02111B, 0xFF062A2E, 0xFF000000); glow(w * .3f, h * .3f, w, 0xAA00FFA3); glow(w * .8f, h * .2f, w * .7f, 0x997B2FFF); glow(w * .5f, h * .7f, w * .8f, 0x6600B3FF) }
         "sunset" -> { grad(0xFF2B1055, 0xFFD53369, 0xFFFF9A44); glow(w * .5f, h * .62f, w * .5f, 0xCCFFE29F) }
         "night" -> {
