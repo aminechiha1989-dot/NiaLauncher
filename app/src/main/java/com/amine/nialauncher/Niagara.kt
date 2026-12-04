@@ -266,7 +266,7 @@ fun MediaCard(th: NiaTheme) {
 
 /* ---------------- Extra settings (Niagara features) ---------------- */
 @Composable
-fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, onClock: (Int) -> Unit = {}, onFont: (Int) -> Unit = {}) {
+fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, onClock: (Int) -> Unit = {}, onFont: (Int) -> Unit = {}, part: String = "all") {
     val ctx = LocalContext.current
     val p = remember { niaPrefs(ctx) }
     val scope = rememberCoroutineScope()
@@ -284,6 +284,7 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, on
     }
     @Composable fun Hint(t: String) = Text(t, color = Color(0xFF999999), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
 
+    if (part == "all" || part == "look") {
     Section("THÈMES COMPLETS (1 TOUCHE)", th)
     Hint("Applique d'un coup : couleurs, fond d'écran (accueil + verrouillage), horloge et police.")
     FlowRow {
@@ -308,16 +309,22 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, on
         }
     }
 
+    }
+    if (part == "all" || part == "home") {
     Section("STYLE DES ICÔNES", th)
     key(v) { FlowRow { listOf("Origine", "Monochrome", "Points (Dots)", "Lettres").forEachIndexed { i, n -> Chip(n, p.getInt("iconstyle", 0) == i, th) { setI("iconstyle", i) } } } }
     Hint("Monochrome utilise les icônes thématiques d'Android 13+. Appui long sur une app → « Changer l'icône » pour choisir une icône d'un pack.")
 
+    }
+    if (part == "all" || part == "search") {
     Section("RECHERCHE", th)
     Hint("Calculatrice intégrée (tape « 12*3+5 ») et recherche web incluses.")
     Toggle("👤 Rechercher aussi dans les contacts", "contacts_on", false) {
         ActivityCompat.requestPermissions(act, arrayOf(Manifest.permission.READ_CONTACTS), 10)
     }
 
+    }
+    if (part == "all" || part == "infos") {
     Section("NOTIFICATIONS DANS LA LISTE", th)
     Toggle("Afficher les notifications sous les apps", "notif_on", true) {
         if (!NotifService.enabled(ctx)) safeStart(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -326,6 +333,8 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, on
     if (!NotifService.enabled(ctx)) ActionRow("🔔 Autoriser l'accès aux notifications (Nia Launcher)") { safeStart(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
     Hint("Touche une notification pour l'ouvrir · appui long pour répondre ou effacer.")
 
+    }
+    if (part == "all" || part == "infos") {
     Section("AU PREMIER COUP D'ŒIL", th)
     Toggle("🎵 Lecteur de musique", "music_on", true) { if (!NotifService.enabled(ctx)) safeStart(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
     Toggle("📅 Prochains rendez-vous de l'agenda", "cal_on", false) {
@@ -349,9 +358,13 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, on
 
     Toggle("🎧 Plug & Play : apps musique quand un casque est branché", "plug_on", true)
 
+    }
+    if (part == "all" || part == "home") {
     Section("WIDGETS", th)
     Toggle("Empiler les widgets (glisser de côté, max 4)", "wstack", false)
 
+    }
+    if (part == "all" || part == "gestures") {
     Section("GESTES", th)
     val acts = listOf("Verrouiller", "Notifications", "Recherche", "Rien")
     Text("Double-tap sur l'horloge", color = Color(0xFFBBBBBB), fontSize = 13.sp)
@@ -363,6 +376,8 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, on
     Toggle("🔐 Verrouiller la disposition (empêche les modifications)", "layout_locked", false)
     LaunchedEffect(v) { act.applyBars() }
 
+    }
+    if (part == "all" || part == "wellbeing") {
     Section("BIEN-ÊTRE NUMÉRIQUE", th)
     Toggle("🧘 Mode concentration (seulement les favoris)", "focus", false)
     Toggle("⏳ Usage Breaker (rappel de temps passé)", "breaker", false) {
@@ -373,11 +388,15 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, on
     if (!usageGranted(ctx)) ActionRow("📊 Autoriser l'accès aux statistiques d'utilisation") { safeStart(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
     Hint("Appui long sur une app → « Surveiller le temps » pour l'ajouter au Usage Breaker.")
 
+    }
+    if (part == "all" || part == "system") {
     Section("SAUVEGARDE", th)
     ActionRow("💾 Sauvegarder ma configuration (fichier)") { act.backup() }
     ActionRow("📂 Restaurer une configuration") { act.restore() }
     Hint("Pratique pour un nouveau téléphone : favoris, dossiers, thèmes, noms et réglages.")
 
+    }
+    if (part == "all" || part == "look") {
     Section("THEME STUDIO", th)
     key(v) {
         val accent = p.getInt("ct_accent", PALETTE[0]); val light = p.getBoolean("ct_light", false); val op = p.getInt("ct_op", 55)
@@ -400,6 +419,7 @@ fun NiaExtraSettings(th: NiaTheme, act: MainActivity, onTheme: (Int) -> Unit, on
             }
         }
         ActionRow(if (p.getInt("theme", 0) == 8) "✔ Mon thème est appliqué" else "🎨 Appliquer mon thème") { onTheme(8); NiaState.bump(); v++ }
+    }
     }
 }
 

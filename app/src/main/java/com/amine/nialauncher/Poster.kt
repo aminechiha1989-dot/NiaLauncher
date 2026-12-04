@@ -432,7 +432,6 @@ fun PosterEditor(th: NiaTheme, act: MainActivity, onPreview: () -> Unit) {
             Switch(cfg.lockSame, { put { putBoolean("pz_lock", it) } })
         }
     }
-    LockSetup(th, act)
     Text("Choisis un thème, puis personnalise tout en dessous :", color = Color(0xFF999999), fontSize = 12.sp)
     FlowRow {
         POSTER_PRESETS.forEach { pr ->

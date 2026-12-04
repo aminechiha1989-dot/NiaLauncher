@@ -362,6 +362,8 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
     var folderTick by remember { mutableIntStateOf(0) }
     var iconPick by remember { mutableStateOf<App?>(null) }
     var drawerOpen by remember { mutableStateOf(false) }
+    var settingsPage by remember { mutableStateOf(if (prefs.getBoolean("onboarded", false)) "home" else "wizard") }
+    LaunchedEffect(Unit) { if (!prefs.getBoolean("onboarded", false)) settings = true }
     val layout = remember(tick) { prefs.getInt("layout", 0) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -533,34 +535,40 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                 val isFav = a.key in favs
                 val shortcuts = remember(a.key) { shortcutsOf(ctx, a.pkg) }
                 val isWatched = a.key in watched
-                AlertDialog(onDismissRequest = { menuApp = null }, title = { Text(a.label) }, confirmButton = {},
-                    text = {
-                        Column(Modifier.verticalScroll(rememberScrollState())) {
-                            shortcuts.forEach { s ->
-                                TextButton({ startShortcut(ctx, s); menuApp = null }) { Text("➜ " + (s.shortLabel ?: s.longLabel ?: "Raccourci")) }
-                            }
-                            if (shortcuts.isNotEmpty()) HorizontalDivider()
-                            if (!layoutLocked) TextButton({ saveFavs(if (isFav) favs - a.key else favs + a.key); menuApp = null }) { Text(if (isFav) "☆ Retirer des favoris" else "★ Ajouter aux favoris") }
-                            if (isFav && favs.indexOf(a.key) > 0) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i - 1); saveFavs(l); menuApp = null }) { Text("↑ Monter") }
-                            if (isFav && favs.indexOf(a.key) < favs.size - 1) TextButton({ val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i + 1); saveFavs(l); menuApp = null }) { Text("↓ Descendre") }
-                            if (!layoutLocked) TextButton({ folderPick = a; menuApp = null }) { Text("📁 Ajouter à un dossier") }
-                            TextButton({ iconPick = a; menuApp = null }) { Text("🎨 Changer l'icône") }
-                            TextButton({
-                                val on = a.key in locked
-                                locked = if (on) locked - a.key else locked + a.key
-                                prefs.edit().putStringSet("locked", HashSet(locked)).apply(); menuApp = null
-                            }) { Text(if (a.key in locked) "🔓 Retirer la protection" else "🔒 Protéger (code / empreinte)") }
-                            TextButton({
-                                watched = if (isWatched) watched - a.key else watched + a.key
-                                prefs.edit().putStringSet("watch", HashSet(watched)).apply(); menuApp = null
-                                if (!isWatched) Toast.makeText(ctx, "Usage Breaker : active-le dans Réglages → Bien-être", Toast.LENGTH_SHORT).show()
-                            }) { Text(if (isWatched) "⏳ Ne plus surveiller le temps" else "⏳ Surveiller le temps (Usage Breaker)") }
-                            TextButton({ renameApp = a; menuApp = null }) { Text("✏ Renommer") }
-                            TextButton({ saveHidden(hidden + a.key); menuApp = null }) { Text("🙈 Cacher l'app") }
-                            TextButton({ safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("ⓘ Infos de l'app") }
-                            TextButton({ safeStart(ctx, Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))); menuApp = null }) { Text("🗑 Désinstaller") }
+                val isLocked = a.key in locked
+                fun close() { menuApp = null }
+                ModalBottomSheet(onDismissRequest = { close() }, containerColor = Color(0xFF1B1B1F)) {
+                    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 30.dp).verticalScroll(rememberScrollState())) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp)) {
+                            a.icon?.let { Image(it, null, Modifier.size(44.dp)) }
+                            Text(a.label, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 14.dp), maxLines = 1)
                         }
-                    })
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            if (!layoutLocked) SheetAction(if (isFav) "★" else "☆", if (isFav) "Retirer favori" else "Favori") { saveFavs(if (isFav) favs - a.key else favs + a.key); close() }
+                            if (!layoutLocked) SheetAction("📁", "Dossier") { folderPick = a; close() }
+                            SheetAction("✏", "Renommer") { renameApp = a; close() }
+                            SheetAction("🎨", "Icône") { iconPick = a; close() }
+                            SheetAction("ⓘ", "Infos") { safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}"))); close() }
+                        }
+                        if (shortcuts.isNotEmpty()) {
+                            Text("RACCOURCIS", color = Color(0xFF9E9E9E), fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                            shortcuts.forEach { sc -> SheetItem("➜", (sc.shortLabel ?: sc.longLabel ?: "Raccourci").toString()) { startShortcut(ctx, sc); close() } }
+                        }
+                        Text("PLUS", color = Color(0xFF9E9E9E), fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                        if (isFav && !layoutLocked && favs.indexOf(a.key) > 0) SheetItem("↑", "Monter dans les favoris") { val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i - 1); saveFavs(l); close() }
+                        if (isFav && !layoutLocked && favs.indexOf(a.key) < favs.size - 1) SheetItem("↓", "Descendre dans les favoris") { val l = favs.toMutableList(); val i = l.indexOf(a.key); Collections.swap(l, i, i + 1); saveFavs(l); close() }
+                        SheetItem(if (isLocked) "🔓" else "🔒", if (isLocked) "Retirer la protection" else "Protéger par code / empreinte") {
+                            locked = if (isLocked) locked - a.key else locked + a.key; prefs.edit().putStringSet("locked", HashSet(locked)).apply(); close() }
+                        SheetItem("⏳", if (isWatched) "Ne plus limiter le temps" else "Limiter le temps (rappel)") {
+                            watched = if (isWatched) watched - a.key else watched + a.key
+                            prefs.edit().putStringSet("watch", HashSet(watched)).apply()
+                            if (!isWatched) { prefs.edit().putBoolean("breaker", true).apply(); NiaState.bump()
+                                if (!usageGranted(ctx)) { Toast.makeText(ctx, "Autorise « Accès aux données d'utilisation » pour Nia", Toast.LENGTH_LONG).show(); safeStart(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } }
+                            close() }
+                        SheetItem("🙈", "Cacher de la liste") { saveHidden(hidden + a.key); close() }
+                        SheetItem("🗑", "Désinstaller") { safeStart(ctx, Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))); close() }
+                    }
+                }
             }
 
             folderPick?.let { a ->
@@ -670,11 +678,11 @@ fun Launcher(reloadKey: Int, act: MainActivity) {
                 onIcons = { showIcons = it; prefs.edit().putBoolean("icons", it).apply() },
                 onDbl = { dblLock = it; prefs.edit().putBoolean("dbllock", it).putInt("g_double", if (it) 0 else 3).apply(); NiaState.bump() },
                 onLockNow = { lockNow() },
-                onClose = { settings = false },
+                onClose = { settings = false; settingsPage = "home"; prefs.edit().putBoolean("onboarded", true).apply() },
                 act = act, apps = apps,
                 iconPack = iconPack, onIconPack = { iconPack = it; prefs.edit().putString("iconpack", it).apply() },
                 iconSize = iconSize, onIconSize = { iconSize = it; prefs.edit().putInt("iconsize", it).apply() },
-                hidden = hidden, onUnhide = { saveHidden(hidden - it) })
+                hidden = hidden, onUnhide = { saveHidden(hidden - it) }, startPage = settingsPage)
         }
     }
 }
@@ -843,7 +851,7 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
                    onLockNow: () -> Unit, onClose: () -> Unit,
                    act: MainActivity, apps: List<App>,
                    iconPack: String, onIconPack: (String) -> Unit, iconSize: Int, onIconSize: (Int) -> Unit,
-                   hidden: Set<String>, onUnhide: (String) -> Unit) {
+                   hidden: Set<String>, onUnhide: (String) -> Unit, startPage: String = "home") {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("nia", Context.MODE_PRIVATE) }
     var picker by remember { mutableStateOf(false) }
@@ -876,10 +884,16 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color(0xF2101014)).systemBarsPadding()) {
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
+    var page by remember { mutableStateOf(startPage) }
+    BackHandler { if (page != "home") page = "home" else onClose() }
+    val pageTitle = SETTINGS_PAGES.firstOrNull { it.id == page }?.title ?: "Réglages"
+
+    Box(Modifier.fillMaxSize().background(Color(0xF7101014)).systemBarsPadding()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), key = page).padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Réglages", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (page != "home") TextButton({ page = "home" }) { Text("←", fontSize = 22.sp) }
+                Text(if (page == "home") "Réglages" else pageTitle, color = Color.White, fontSize = if (page == "home") 30.sp else 22.sp,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
                 TextButton(onClose) { Text("Fermer ✕") }
             }
 
@@ -907,13 +921,12 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
                     })
             }
 
-            Section("ESSENTIEL", th)
-            ActionRow("🏠 Définir Nia comme écran d'accueil par défaut") { safeStart(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }
-            ActionRow("🔋 Batterie : autoriser en arrière-plan (évite les fermetures)") { safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
-
-            PosterEditor(th, act) { onClose() }
-            NiaExtraSettings(th, act, onTheme, onClock, onFont)
-
+            when (page) {
+                "home" -> SettingsHome(th, onOpen = { page = it })
+                "wizard" -> SetupWizard(th, act, onTheme, onClock, onFont, onGo = { page = it }, onFinish = { niaPrefs(ctx).edit().putBoolean("onboarded", true).apply(); onClose() })
+                "poster" -> PosterEditor(th, act) { onClose() }
+                "look" -> {
+                    NiaExtraSettings(th, act, onTheme, onClock, onFont, part = "look")
             Section("HORLOGE", th)
             FlowRow { CLOCKS.forEachIndexed { i, n -> Chip(n, i == clockI, th) { onClock(i) } } }
             Section("POLICE", th)
@@ -931,38 +944,6 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
                     }
                 }
             }
-            Section("WIDGETS", th)
-            ActionRow("➕ Ajouter un widget (météo, agenda, musique, horloge…)") { picker = true }
-            key(whTick) {
-                act.widgetIds.toList().forEach { id ->
-                    val info = remember(id) { try { AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id) } catch (_: Throwable) { null } }
-                    val h = prefs.getInt("wh_$id", defaultWidgetHeight(ctx, id))
-                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x22FFFFFF)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(info?.loadLabel(ctx.packageManager) ?: "Widget", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                        TextButton({ act.moveWidgetUp(id) }) { Text("↑") }
-                        TextButton({ prefs.edit().putInt("wh_$id", (h - 40).coerceAtLeast(60)).apply(); whTick++ }) { Text("−") }
-                        TextButton({ prefs.edit().putInt("wh_$id", (h + 40).coerceAtMost(700)).apply(); whTick++ }) { Text("+") }
-                        TextButton({ act.removeWidget(id) }) { Text("🗑") }
-                    }
-                }
-            }
-
-            Section("ICÔNES", th)
-            Row(verticalAlignment = Alignment.CenterVertically) { Text("Afficher les icônes", color = Color.White, modifier = Modifier.weight(1f)); Switch(icons, onIcons) }
-            Text("Taille", color = Color(0xFFBBBBBB), fontSize = 13.sp)
-            FlowRow { listOf("Petites" to 26, "Moyennes" to 32, "Grandes" to 40, "Très grandes" to 48).forEach { (n, v) -> Chip(n, iconSize == v, th) { onIconSize(v) } } }
-            Text("Pack d'icônes", color = Color(0xFFBBBBBB), fontSize = 13.sp)
-            FlowRow {
-                Chip("Icônes d'origine", iconPack.isEmpty(), th) { onIconPack("") }
-                packs.forEach { (pkg, label) -> Chip(label, iconPack == pkg, th) { onIconPack(pkg) } }
-            }
-            if (packs.isEmpty()) Text("Aucun pack installé. Installe-en un depuis le Play Store (ex. « Arcticons », « Lawnicons », « Delta », « Whicons »), il apparaîtra ici.", color = Color(0xFF999999), fontSize = 12.sp)
-            if (hidden.isNotEmpty()) {
-                Text("Apps cachées (touche pour réafficher)", color = Color(0xFFBBBBBB), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                FlowRow { hidden.forEach { k -> Chip("👁 " + (apps.find { it.key == k }?.label ?: k.substringBefore("/")), false, th) { onUnhide(k) } } }
-            }
-            Text("Astuce : appui long sur une app → Renommer / Cacher.", color = Color(0xFF999999), fontSize = 12.sp)
-
             Section("FOND D'ÉCRAN", th)
             Text("Appliquer sur :", color = Color(0xFFBBBBBB), fontSize = 13.sp)
             FlowRow {
@@ -982,7 +963,43 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             ActionRow("🖼 Choisir une photo de la galerie") { safeStart(ctx, Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Fond d'écran")) }
             ActionRow("✨ Fonds d'écran animés (live)") { safeStart(ctx, Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) }
-
+                }
+                "home_screen" -> {
+                    HomeModeSwitch(th)
+            Section("WIDGETS", th)
+            ActionRow("➕ Ajouter un widget (météo, agenda, musique, horloge…)") { picker = true }
+            key(whTick) {
+                act.widgetIds.toList().forEach { id ->
+                    val info = remember(id) { try { AppWidgetManager.getInstance(ctx).getAppWidgetInfo(id) } catch (_: Throwable) { null } }
+                    val h = prefs.getInt("wh_$id", defaultWidgetHeight(ctx, id))
+                    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(RoundedCornerShape(12.dp)).background(Color(0x22FFFFFF)).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(info?.loadLabel(ctx.packageManager) ?: "Widget", color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                        TextButton({ act.moveWidgetUp(id) }) { Text("↑") }
+                        TextButton({ prefs.edit().putInt("wh_$id", (h - 40).coerceAtLeast(60)).apply(); whTick++ }) { Text("−") }
+                        TextButton({ prefs.edit().putInt("wh_$id", (h + 40).coerceAtMost(700)).apply(); whTick++ }) { Text("+") }
+                        TextButton({ act.removeWidget(id) }) { Text("🗑") }
+                    }
+                }
+            }
+            Section("ICÔNES", th)
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Afficher les icônes", color = Color.White, modifier = Modifier.weight(1f)); Switch(icons, onIcons) }
+            Text("Taille", color = Color(0xFFBBBBBB), fontSize = 13.sp)
+            FlowRow { listOf("Petites" to 26, "Moyennes" to 32, "Grandes" to 40, "Très grandes" to 48).forEach { (n, v) -> Chip(n, iconSize == v, th) { onIconSize(v) } } }
+            Text("Pack d'icônes", color = Color(0xFFBBBBBB), fontSize = 13.sp)
+            FlowRow {
+                Chip("Icônes d'origine", iconPack.isEmpty(), th) { onIconPack("") }
+                packs.forEach { (pkg, label) -> Chip(label, iconPack == pkg, th) { onIconPack(pkg) } }
+            }
+            if (packs.isEmpty()) Text("Aucun pack installé. Installe-en un depuis le Play Store (ex. « Arcticons », « Lawnicons », « Delta », « Whicons »), il apparaîtra ici.", color = Color(0xFF999999), fontSize = 12.sp)
+            if (hidden.isNotEmpty()) {
+                Text("Apps cachées (touche pour réafficher)", color = Color(0xFFBBBBBB), fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                FlowRow { hidden.forEach { k -> Chip("👁 " + (apps.find { it.key == k }?.label ?: k.substringBefore("/")), false, th) { onUnhide(k) } } }
+            }
+            Text("Astuce : appui long sur une app → Renommer / Cacher.", color = Color(0xFF999999), fontSize = 12.sp)
+                    NiaExtraSettings(th, act, onTheme, onClock, onFont, part = "home")
+                }
+                "lock" -> {
+                    LockSetup(th, act)
             Section("ÉCRAN DE VERROUILLAGE NIA", th)
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Activer mon écran de verrouillage", color = Color.White, modifier = Modifier.weight(1f)); Switch(lockOn, { setLock(it) }) }
             Text("Horloge de l'écran verrouillé", color = Color(0xFFBBBBBB), fontSize = 13.sp)
@@ -994,7 +1011,6 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
             ActionRow("👁 Aperçu de l'écran de verrouillage") { NiaLock.show(ctx) }
             Text("Le thème, la police et le fond « Verrouillage » choisis plus haut s'appliquent aussi. Ton code / empreinte reste demandé après le glissement.",
                 color = Color(0xFF999999), fontSize = 12.sp)
-
             Section("VERROUILLAGE & SÉCURITÉ", th)
             Row(verticalAlignment = Alignment.CenterVertically) { Text("Double-tap sur l'horloge = verrouiller", color = Color.White, modifier = Modifier.weight(1f)); Switch(dbl, onDbl) }
             ActionRow("1️⃣ Activer le service (Accessibilité → Nia Launcher – Verrouillage)") { safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
@@ -1004,8 +1020,22 @@ fun SettingsScreen(th: NiaTheme, themeI: Int, clockI: Int, fontI: Int, icons: Bo
                 val i = Intent().setClassName("com.oplus.lockscreen", "com.oplus.lockscreen.settings.LockScreenSettingsActivity")
                 try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) { safeStart(ctx, Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
             }
-            Text("Astuces : appui long sur l'horloge = réglages · glisser vers le bas sur l'horloge = notifications · choisis « Verrouillage » pour changer le fond de l'écran verrouillé.",
-                color = Color(0xFF999999), fontSize = 12.sp, modifier = Modifier.padding(top = 16.dp, bottom = 60.dp))
+                }
+                "infos" -> NiaExtraSettings(th, act, onTheme, onClock, onFont, part = "infos")
+                "gestures" -> NiaExtraSettings(th, act, onTheme, onClock, onFont, part = "gestures")
+                "wellbeing" -> NiaExtraSettings(th, act, onTheme, onClock, onFont, part = "wellbeing")
+                "search" -> NiaExtraSettings(th, act, onTheme, onClock, onFont, part = "search")
+                "system" -> {
+                    Section("ESSENTIEL", th)
+                    ActionRow("🏠 Définir Nia comme écran d'accueil par défaut") { safeStart(ctx, Intent(Settings.ACTION_HOME_SETTINGS)) }
+                    ActionRow("🔋 Batterie : autoriser en arrière-plan (évite les fermetures)") { safeStart(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}"))) }
+                    ActionRow("🚀 Relancer l'assistant de configuration") { page = "wizard" }
+                    NiaExtraSettings(th, act, onTheme, onClock, onFont, part = "system")
+                    Text("Nia Launcher · version ${try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName } catch (_: Throwable) { "" }}",
+                        color = Color(0xFF777777), fontSize = 12.sp, modifier = Modifier.padding(top = 20.dp))
+                }
+            }
+            Spacer(Modifier.height(60.dp))
         }
     }
 }
