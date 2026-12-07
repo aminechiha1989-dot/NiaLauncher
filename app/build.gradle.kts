@@ -9,7 +9,7 @@ android {
     defaultConfig {
         applicationId = "com.amine.nialauncher"
         minSdk = 26; targetSdk = 34
-        versionCode = 20; versionName = "20.0 ColorOS"
+        versionCode = 21; versionName = "20.1 ColorOS"
     }
     signingConfigs {
         create("nia") {

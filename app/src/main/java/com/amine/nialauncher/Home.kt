@@ -106,11 +106,12 @@ fun NiaRoot(act: MainActivity) {
     var welcome by remember { mutableStateOf(!p.getBoolean("onboarded", false)) }
     LaunchedEffect(act.resumeTick.intValue) { if (act.resumeTick.intValue > 1 && act.openPage.value == null) settingsPage = null }
     val openReq = act.openPage.value
-    var lockStudio by remember { mutableIntStateOf(0) }   // 0 = fermé, 1 = galerie, 2 = éditeur
+    var lockStudio by remember { mutableIntStateOf(0) }
+    var lockWizard by remember { mutableStateOf(false) }   // 0 = fermé, 1 = galerie, 2 = éditeur
     LaunchedEffect(openReq) {
         if (openReq != null) {
             welcome = false
-            when (openReq) { "lockstudio" -> lockStudio = 1; "lockedit" -> lockStudio = 2; else -> settingsPage = openReq }
+            when (openReq) { "lockstudio" -> lockStudio = 1; "lockedit" -> lockStudio = 2; "lockwizard" -> lockWizard = true; else -> settingsPage = openReq }
             act.openPage.value = null
         }
     }
@@ -122,6 +123,7 @@ fun NiaRoot(act: MainActivity) {
                 IosSettings(act, apps, start = settingsPage ?: "root", onClose = { settingsPage = null })
             }
             if (lockStudio != 0) LockStudio(act, startEdit = lockStudio == 2) { lockStudio = 0 }
+            if (lockWizard) LockWizard(act) { lockWizard = false }
             if (welcome) Welcome(onSetup = { welcome = false; p.edit().putBoolean("onboarded", true).apply(); settingsPage = "setup" },
                 onLater = { welcome = false; p.edit().putBoolean("onboarded", true).apply() })
         }
@@ -352,6 +354,7 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
 
         // Aqua Dynamics capsule
         if (!edit && p.getBoolean("aqua", true)) AquaCapsule(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 4.dp))
+        if (!edit) LockBanner(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = ui.iconSize.dp + 96.dp)) { act.openPage.value = "lockwizard" }
         // ColorOS-style edit tabs
         if (edit) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf(Triple("🖼", "Fonds d'écran") { onSettings("wallpaper") }, Triple("▤", "Widgets") { addWidget = true },

@@ -208,6 +208,7 @@ fun RootPage(go: (String) -> Unit) {
             Text("›", color = sc.sub, fontSize = 22.sp)
         }
         if (todo > 0) { Sep(false); Cell("Terminer la configuration", value = "$todo", titleColor = sc.text) { go("setup") } }
+        if (!remember(r) { lockReady(ctx) }) { Sep(false); Cell("🔒 Activer l'écran verrouillé Nia", titleColor = IOS.orange, value = "Désactivé") { (ctx as? MainActivity)?.openPage?.value = "lockwizard" } }
     }
     listOf(1, 2, 3).forEach { g ->
         Spacer(Modifier.height(26.dp))
@@ -370,7 +371,7 @@ fun LockPage(act: MainActivity) {
     }
     Footer("Personnaliser : touche l'heure (police, épaisseur, taille, couleur), la ligne du haut (date, météo, rendez-vous, batterie) ou les widgets ; balaye à gauche/droite pour les filtres ; « Photo » pour ta photo. Sur l'écran verrouillé, un appui long ouvre aussi « Mes écrans ».")
     Spacer(Modifier.height(6.dp))
-    Group { Cell("Ça ne marche pas ? Dépannage automatique", "🛠", IOS.red) { act.openPage.value = "repair" }; Sep(); Cell("Tester maintenant", "👁", IOS.blue) { if (LockOverlay.mode(ctx) == 1) LockOverlay.show(ctx) else NiaLock.show(ctx) } }
+    Group { Cell("Assistant d'activation (pas à pas)", "🚀", IOS.orange) { act.openPage.value = "lockwizard" }; Sep(); Cell("Ça ne marche pas ? Dépannage automatique", "🛠", IOS.red) { act.openPage.value = "repair" }; Sep(); Cell("Tester maintenant", "👁", IOS.blue) { if (LockOverlay.mode(ctx) == 1) LockOverlay.show(ctx) else NiaLock.show(ctx) } }
     Header("Activation")
     LockSteps(act)
     LockModeAndDiag()
