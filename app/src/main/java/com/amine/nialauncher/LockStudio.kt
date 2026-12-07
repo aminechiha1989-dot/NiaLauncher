@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -69,34 +71,41 @@ data class LockProfile(
     val font: Int = 0, val weight: Int = 6, val color: Int = 0xFFFFFFFF.toInt(), val px: Int = 100,
     val top: Int = 0, val widgets: List<String> = listOf("weather", "battery"),
     val buttons: Boolean = true, val notifs: Boolean = true, val msg: String = "", val left: Boolean = false, val glow: Boolean = true,
+    val style: Int = 0, val cx: Float = -1f, val cy: Float = -1f, val wpos: Int = 0, val note: String = "",
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("wall", wall).put("filter", filter).put("align", align).put("font", font).put("weight", weight)
-        .put("color", color).put("px", px).put("top", top).put("widgets", JSONArray(widgets)).put("buttons", buttons).put("notifs", notifs).put("msg", msg).put("left", left).put("glow", glow)
+        .put("color", color).put("px", px).put("top", top).put("widgets", JSONArray(widgets)).put("buttons", buttons).put("notifs", notifs).put("msg", msg)
+        .put("left", left).put("glow", glow).put("style", style).put("cx", cx.toDouble()).put("cy", cy.toDouble()).put("wpos", wpos).put("note", note)
     companion object {
         fun from(o: JSONObject) = LockProfile(o.optLong("id"), o.optString("wall", "same"), o.optInt("filter"), o.optInt("align", 1), o.optInt("font"), o.optInt("weight", 6),
             o.optInt("color", -1), o.optInt("px", 100), o.optInt("top"),
             o.optJSONArray("widgets")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
-            o.optBoolean("buttons", true), o.optBoolean("notifs", true), o.optString("msg", ""), o.optBoolean("left", false), o.optBoolean("glow", true))
+            o.optBoolean("buttons", true), o.optBoolean("notifs", true), o.optString("msg", ""), o.optBoolean("left", false), o.optBoolean("glow", true),
+            o.optInt("style"), o.optDouble("cx", -1.0).toFloat(), o.optDouble("cy", -1.0).toFloat(), o.optInt("wpos"), o.optString("note", ""))
     }
 }
 
 val LOCK_FILTERS = listOf("Naturel", "Noir et blanc", "Sombre", "Flou", "Teinte", "Vif")
-val LOCK_TOP = listOf("Date", "Météo", "Prochain rendez-vous", "Batterie")
-val LOCK_WIDGETS = listOf("weather" to "🌤 Météo", "battery" to "🔋 Batterie", "alarm" to "⏰ Réveil", "event" to "📅 Agenda", "date" to "📆 Date")
+val LOCK_TOP = listOf("Date", "Météo", "Prochain rendez-vous", "Batterie", "Rien")
+val LOCK_STYLES = listOf("Normale", "Étirée", "Live", "Verre dépoli", "Contour", "Empilée")
+val LOCK_WIDGETS = listOf("weather" to "🌤 Météo", "battery" to "🔋 Batterie", "alarm" to "⏰ Réveil", "event" to "📅 Agenda", "date" to "📆 Date",
+    "music" to "🎵 Musique", "torch" to "🔦 Lampe", "note" to "📝 Note")
+fun wType(w: String) = w.substringBefore("@")
+fun wSize(w: String) = if (w.endsWith("@M")) 2 else 1
+fun wCells(l: List<String>) = l.sumOf { wSize(it) }
 
 object Profiles {
     fun all(p: SharedPreferences): MutableList<LockProfile> {
         val raw = p.getString("lk_profiles", null)
         if (raw != null) try { val a = JSONArray(raw); return (0 until a.length()).map { LockProfile.from(a.getJSONObject(it)) }.toMutableList() } catch (_: Throwable) {}
-        // first time: build from the older single settings
-        val first = LockProfile(wall = p.getString("wall_lock", "same") ?: "same", font = p.getInt("lk_font", 0), weight = p.getInt("lk_weight", 6),
-            color = p.getInt("lk_color", -1), px = p.getInt("lk_px", 100), align = p.getInt("align_lock", 1),
-            widgets = if (p.getBoolean("lk_widgets", true)) listOf("weather", "battery", "alarm") else emptyList(),
-            buttons = p.getBoolean("lk_buttons", true), notifs = p.getBoolean("lk_notifs", true), msg = p.getString("lk_msg", "") ?: "")
-        return mutableListOf(first.copy(font = 0, weight = 2, px = 110, left = true, widgets = listOf("weather", "battery")),
-            LockProfile(id = 2, wall = "mountain", font = 4, weight = 8, color = 0xFFFFFFFF.toInt(), px = 140, top = 1),
-            LockProfile(id = 3, wall = "night", font = 3, weight = 8, color = 0xFFFFD60A.toInt(), px = 150, top = 0),
-            LockProfile(id = 4, wall = "bloom", font = 5, weight = 2, px = 120, widgets = listOf("event", "weather"), left = true))
+        return mutableListOf(
+            LockProfile(id = 1, wall = "same", font = 0, weight = 2, px = 112, left = true, cx = .07f, cy = .1f, widgets = listOf("weather@M", "battery", "date")),
+            LockProfile(id = 2, wall = "mountain", font = 4, weight = 8, px = 132, top = 1, style = 1, widgets = listOf("battery", "alarm", "event@M")),
+            LockProfile(id = 3, wall = "ios", font = 0, weight = 8, px = 150, style = 2, widgets = listOf("music@M", "weather", "torch")),
+            LockProfile(id = 4, wall = "night", font = 3, weight = 8, color = 0xFFFFD60A.toInt(), px = 140, style = 5, cy = .14f, widgets = listOf("weather", "battery", "alarm", "date")),
+            LockProfile(id = 5, wall = "bloom", font = 5, weight = 2, px = 120, style = 3, widgets = listOf("event@M", "weather@M"), wpos = 1),
+            LockProfile(id = 6, wall = "black", font = 6, weight = 4, px = 120, style = 4, color = 0xFF64D2FF.toInt(), widgets = listOf("note@M", "battery", "torch"), note = "Bonne journée ✨"),
+        )
     }
     fun save(p: SharedPreferences, l: List<LockProfile>) { p.edit().putString("lk_profiles", JSONArray(l.map { it.json() }).toString()).apply(); NiaState.bump() }
     fun activeIndex(p: SharedPreferences, size: Int) = p.getInt("lk_active", 0).coerceIn(0, (size - 1).coerceAtLeast(0))
@@ -111,80 +120,154 @@ fun syncLockWallpaper(ctx: Context) {
         android.app.WallpaperManager.getInstance(ctx).setBitmap(it, null, true, android.app.WallpaperManager.FLAG_LOCK) } } catch (_: Throwable) {} }.start()
 }
 
+/** Places a child at a fraction of the parent's size (x anchored left or centre), kept inside the screen. */
+fun Modifier.placeAt(fx: Float, fy: Float, centerX: Boolean) = this.then(Modifier.layout { m, c ->
+    val pl = m.measure(c.copy(minWidth = 0, minHeight = 0))
+    layout(c.maxWidth, c.maxHeight) {
+        val x = (fx * c.maxWidth - if (centerX) pl.width / 2f else 0f).toInt().coerceIn(0, (c.maxWidth - pl.width).coerceAtLeast(0))
+        val y = (fy * c.maxHeight).toInt().coerceIn(0, (c.maxHeight - pl.height).coerceAtLeast(0))
+        pl.place(x, y)
+    }
+})
+
 /* ======================= The lock face (used live, in the gallery and in the editor) ======================= */
 @Composable
-fun LockFace(prof: LockProfile, live: Boolean, onUnlock: ((() -> Unit)?) -> Unit = {}, onLong: () -> Unit = {}, edit: ((String) -> Unit)? = null) {
+fun LockFace(prof: LockProfile, live: Boolean, onUnlock: ((() -> Unit)?) -> Unit = {}, onLong: () -> Unit = {}, edit: ((String) -> Unit)? = null,
+             onMove: ((Float, Float) -> Unit)? = null) {
     val ctx = LocalContext.current
     val p = remember { niaPrefs(ctx) }
     val tick = NiaState.tick.intValue
     val key = Profiles.wallKey(p, prof)
     val wall by produceState<ImageBitmap?>(WallCache.map[key]?.asImageBitmap(), key, tick) {
         value = withContext(Dispatchers.Default) { (wallBitmap(ctx, key) ?: wallBitmap(ctx, "ios"))?.asImageBitmap() } }
+    // light: refresh on each new minute only
     var now by remember { mutableStateOf(Date()) }
-    LaunchedEffect(Unit) { while (true) { now = Date(); delay(1000) } }
-    val (bat, charging) = rememberBattery()
-    val events by produceState(emptyList<Pair<String, Long>>()) { value = withContext(Dispatchers.IO) { nextEvents(ctx, 1) } }
-    val alarm = remember { try { ctx.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime?.let { SimpleDateFormat("EEE HH:mm", Locale.FRANCE).format(Date(it)) } } catch (_: Throwable) { null } }
+    LaunchedEffect(Unit) { while (true) { now = Date(); delay(60_000L - System.currentTimeMillis() % 60_000L + 50) } }
     val color = Color(prof.color)
-    var torch by remember { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(0f) }
     val align = when (prof.align) { 0 -> Alignment.TopCenter; 2 -> Alignment.BottomCenter; else -> Alignment.Center }
     val editing = edit != null
-    fun zone(id: String) = if (editing) Modifier.border(BorderStroke(1.5.dp, Color.White.copy(alpha = .75f)), RoundedCornerShape(14.dp)).clickable { edit!!(id) }.padding(horizontal = 10.dp, vertical = 2.dp) else Modifier
+    val left = prof.left
+    val fx = if (prof.cx >= 0f) prof.cx else if (left) .07f else .5f
+    val fy = if (prof.cy >= 0f) prof.cy else .1f
+    val (bat, charging) = rememberBattery()
     val weatherTxt = if (p.contains("w_temp")) "${Weather.emoji(p.getInt("w_code", 0))} ${p.getInt("w_temp", 0)}°" else "🌤 --°"
+    val events by produceState(emptyList<Pair<String, Long>>()) { value = withContext(Dispatchers.IO) { nextEvents(ctx, 1) } }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).then(if (live) Modifier
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).then(if (live) Modifier
         .pointerInput(Unit) { detectVerticalDragGestures(onDragEnd = { if (drag < -140f) onUnlock(null); drag = 0f }) { _, d -> drag += d } }
         .pointerInput(Unit) { detectTapGestures(onLongPress = { onLong() }) } else Modifier)) {
+        val W = constraints.maxWidth.toFloat(); val H = constraints.maxHeight.toFloat()
         wall?.let { img ->
-            val m = when (prof.filter) { 1 -> Modifier; 3 -> if (Build.VERSION.SDK_INT >= 31) Modifier.blur(22.dp) else Modifier; else -> Modifier }
+            val m = if (prof.filter == 3 && Build.VERSION.SDK_INT >= 31) Modifier.blur(22.dp) else Modifier
             val cf = when (prof.filter) { 1, 4 -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }); 5 -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.6f) }); else -> null }
             Image(img, null, Modifier.fillMaxSize().then(m), contentScale = ContentScale.Crop, alignment = align, colorFilter = cf)
         }
         when (prof.filter) { 2 -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .42f))); 4 -> Box(Modifier.fillMaxSize().background(color.copy(alpha = .35f))) }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x55000000), Color.Transparent, Color.Transparent, Color(0x66000000)))))
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = if (prof.left) Alignment.Start else Alignment.CenterHorizontally) {
-            Text("🔒", fontSize = 16.sp, modifier = Modifier.padding(top = if (editing) 54.dp else 10.dp))
-            val topTxt = when (prof.top) {
-                1 -> "$weatherTxt  ${p.getString("w_city", "") ?: ""}"
-                2 -> events.firstOrNull()?.let { (t, b) -> "📅 ${SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(b))} $t" } ?: "📅 Aucun rendez-vous"
-                3 -> "${if (charging) "⚡" else "🔋"} $bat %"
-                else -> SimpleDateFormat("EEEE d MMMM", Locale.FRANCE).format(now).replaceFirstChar { it.uppercase() }
-            }
-            Text(topTxt, color = color.copy(alpha = .92f), fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, maxLines = 1,
-                modifier = Modifier.padding(top = 8.dp).then(zone("top")))
-            Text(SimpleDateFormat("HH:mm", Locale.FRANCE).format(now), color = color, fontFamily = clockFont(prof.font), fontWeight = WEIGHTS[prof.weight.coerceIn(0, 8)],
-                fontSize = prof.px.sp, lineHeight = (prof.px * 1.05f).sp, textAlign = if (prof.left) TextAlign.Start else TextAlign.Center, maxLines = 1, modifier = Modifier.then(zone("clock")),
-                style = if (prof.glow) TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x88000000), androidx.compose.ui.geometry.Offset(0f, 6f), 24f)) else TextStyle.Default)
-            Row(Modifier.padding(top = 6.dp).then(zone("widgets")).defaultMinSize(minWidth = if (editing) 220.dp else 0.dp, minHeight = if (editing) 36.dp else 0.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                prof.widgets.forEach { w ->
-                    when (w) {
-                        "weather" -> LockChip(weatherTxt)
-                        "battery" -> LockChip("${if (charging) "⚡" else "🔋"} $bat %")
-                        "alarm" -> LockChip("⏰ ${alarm ?: "Aucun"}")
-                        "event" -> LockChip(events.firstOrNull()?.let { (t, b) -> "📅 ${SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(b))} ${t.take(12)}" } ?: "📅 Libre")
-                        "date" -> LockChip("📆 " + SimpleDateFormat("d MMM", Locale.FRANCE).format(now))
+
+        Box(Modifier.fillMaxSize().systemBarsPadding()) {
+            Text("🔒", fontSize = 16.sp, modifier = Modifier.align(Alignment.TopCenter).padding(top = if (editing) 54.dp else 8.dp))
+            // ---- clock block (movable) ----
+            Column(Modifier.fillMaxSize().placeAt(fx, fy + if (editing) .04f else 0f, !left), horizontalAlignment = if (left) Alignment.Start else Alignment.CenterHorizontally) {
+                Column(horizontalAlignment = if (left) Alignment.Start else Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 18.dp).then(if (editing) Modifier.border(BorderStroke(1.5.dp, Color.White.copy(alpha = .75f)), RoundedCornerShape(16.dp))
+                        .pointerInput(Unit) { detectDragGestures { ch, d -> ch.consume(); onMove?.invoke(d.x / W, d.y / H) } }
+                        .pointerInput(Unit) { detectTapGestures { edit?.invoke("clock") } }.padding(horizontal = 10.dp, vertical = 2.dp) else Modifier)) {
+                    if (prof.top != 4) {
+                        val topTxt = when (prof.top) {
+                            1 -> "$weatherTxt  ${p.getString("w_city", "") ?: ""}"
+                            2 -> events.firstOrNull()?.let { (t, b) -> "📅 ${SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(b))} $t" } ?: "📅 Aucun rendez-vous"
+                            3 -> "${if (charging) "⚡" else "🔋"} $bat %"
+                            else -> SimpleDateFormat("EEEE d MMMM", Locale.FRANCE).format(now).replaceFirstChar { it.uppercase() }
+                        }
+                        Text(topTxt, color = color.copy(alpha = .92f), fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, maxLines = 1,
+                            modifier = if (editing) Modifier.clickable { edit?.invoke("top") } else Modifier)
                     }
+                    LockClock(prof, now, wall)
                 }
-                if (editing && prof.widgets.isEmpty()) Text("＋ Ajouter des widgets", color = Color.White, fontFamily = SF, fontSize = 14.sp)
+                if (prof.wpos == 0) LockWidgetGrid(prof, editing, edit, now, bat, charging, weatherTxt, events, W)
+                if (prof.msg.isNotBlank()) Text(prof.msg, color = color.copy(alpha = .9f), fontFamily = SF, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp, start = 18.dp, end = 18.dp))
             }
-            if (prof.msg.isNotBlank()) Text(prof.msg, color = color.copy(alpha = .9f), fontFamily = SF, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 12.dp))
-            Spacer(Modifier.weight(1f))
-            if (live && prof.notifs) NotifService.items.take(3).forEach { n -> LockNotif(n) { onUnlock { sendPI(ctx, n.intent); NotifService.dismiss(n.key) } } }
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (prof.buttons) Glass(Modifier.size(52.dp).then(if (live) Modifier.clickable { torch = !torch; setTorch(ctx, torch) } else Modifier), CircleShape, tint = !torch) {
-                    Text("🔦", fontSize = 20.sp, modifier = Modifier.align(Alignment.Center)) }
-                Spacer(Modifier.weight(1f))
-                if (prof.buttons) Glass(Modifier.size(52.dp).then(if (live) Modifier.clickable {
-                    try { ctx.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) { onUnlock { safeStart(ctx, Intent(MediaStore.ACTION_IMAGE_CAPTURE)) } }
-                } else Modifier), CircleShape, tint = true) { Text("📷", fontSize = 20.sp, modifier = Modifier.align(Alignment.Center)) }
+            // ---- bottom block ----
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (prof.wpos == 1) LockWidgetGrid(prof, editing, edit, now, bat, charging, weatherTxt, events, W)
+                if (live && prof.notifs) NotifService.items.take(3).forEach { n -> LockNotif(n) { onUnlock { sendPI(ctx, n.intent); NotifService.dismiss(n.key) } } }
+                LockButtons(prof, live, onUnlock)
+                if (!editing) {
+                    Text(if (live) "Balayez vers le haut pour ouvrir" else " ", color = Color.White.copy(alpha = .75f), fontFamily = SF, fontSize = 13.sp)
+                    Box(Modifier.padding(top = 8.dp, bottom = 10.dp).size(134.dp, 5.dp).clip(CircleShape).background(Color.White))
+                } else Spacer(Modifier.height(96.dp))
             }
-            if (!editing) {
-                Text(if (live) "Balayez vers le haut pour ouvrir" else " ", color = Color.White.copy(alpha = .75f), fontFamily = SF, fontSize = 13.sp)
-                Box(Modifier.padding(top = 8.dp, bottom = 10.dp).size(134.dp, 5.dp).clip(CircleShape).background(Color.White))
-            } else Spacer(Modifier.height(90.dp))
         }
+    }
+}
+
+@Composable
+fun LockClock(prof: LockProfile, now: Date, wall: ImageBitmap?) {
+    val color = Color(prof.color)
+    val font = clockFont(prof.font); val weight = WEIGHTS[prof.weight.coerceIn(0, 8)]
+    val shadow = if (prof.glow) androidx.compose.ui.graphics.Shadow(Color(0x88000000), androidx.compose.ui.geometry.Offset(0f, 6f), 24f) else null
+    val txt = SimpleDateFormat(if (prof.style == 5) "HH\nmm" else "HH:mm", Locale.FRANCE).format(now)
+    val align = if (prof.left) TextAlign.Start else TextAlign.Center
+    val base = TextStyle(fontFamily = font, fontWeight = weight, fontSize = prof.px.sp, lineHeight = (prof.px * (if (prof.style == 5) .92f else 1.05f)).sp, textAlign = align)
+    val style = when (prof.style) {
+        2 -> if (wall != null) base.copy(brush = androidx.compose.ui.graphics.ShaderBrush(androidx.compose.ui.graphics.ImageShader(wall)), shadow = androidx.compose.ui.graphics.Shadow(Color(0x66000000), androidx.compose.ui.geometry.Offset(0f, 3f), 10f)) else base.copy(color = color)
+        3 -> base.copy(color = color.copy(alpha = .55f), shadow = androidx.compose.ui.graphics.Shadow(Color.White.copy(alpha = .7f), androidx.compose.ui.geometry.Offset.Zero, 28f))
+        4 -> base.copy(color = color, drawStyle = androidx.compose.ui.graphics.drawscope.Stroke(width = prof.px / 22f))
+        else -> base.copy(color = color, shadow = shadow)
+    }
+    Text(txt, style = style, maxLines = 2, modifier = if (prof.style == 1) Modifier.graphicsLayer { scaleY = 1.65f; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 0f) }.padding(bottom = (prof.px * .62f).dp) else Modifier)
+}
+
+@Composable
+fun LockWidgetGrid(prof: LockProfile, editing: Boolean, edit: ((String) -> Unit)?, now: Date, bat: Int, charging: Boolean, weatherTxt: String, events: List<Pair<String, Long>>, W: Float) {
+    val ctx = LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val total = with(density) { W.toDp() } - 40.dp
+    val cell = (total - 30.dp) / 4
+    val m = if (prof.widgets.any { wType(it) == "music" }) rememberMedia() else null
+    var torch by remember { mutableStateOf(false) }
+    FlowRow(Modifier.padding(top = 10.dp, start = 18.dp, end = 18.dp).then(if (editing) Modifier.border(BorderStroke(1.5.dp, Color.White.copy(alpha = .75f)), RoundedCornerShape(16.dp)).clickable { edit?.invoke("widgets") }.padding(6.dp) else Modifier)
+        .widthIn(max = total), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 4) {
+        prof.widgets.forEach { w ->
+            val big = wSize(w) == 2
+            Glass(Modifier.width(if (big) cell * 2 + 10.dp else cell).height(cell * .92f), RoundedCornerShape(20.dp)) {
+                Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = if (big) Alignment.Start else Alignment.CenterHorizontally) {
+                    val (a, b) = when (wType(w)) {
+                        "weather" -> weatherTxt to (if (big) (niaPrefs(ctx).getString("w_city", "") ?: "").ifBlank { Weather.words(niaPrefs(ctx).getInt("w_code", 0)) } else "")
+                        "battery" -> "${if (charging) "⚡" else "🔋"} $bat%" to (if (big) (if (charging) "En charge" else "Batterie") else "")
+                        "alarm" -> ("⏰ " + (try { ctx.getSystemService(android.app.AlarmManager::class.java).nextAlarmClock?.triggerTime?.let { SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(it)) } } catch (_: Throwable) { null } ?: "--")) to (if (big) "Prochain réveil" else "")
+                        "event" -> (events.firstOrNull()?.let { "📅 " + SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(it.second)) } ?: "📅 Libre") to (if (big) events.firstOrNull()?.first ?: "Aucun rendez-vous" else "")
+                        "date" -> SimpleDateFormat("d", Locale.FRANCE).format(now) to SimpleDateFormat(if (big) "EEEE MMMM" else "EEE", Locale.FRANCE).format(now)
+                        "music" -> (if (m?.playing == true) "⏸" else "▶") to (if (big) m?.title?.ifBlank { "Musique" } ?: "Musique" else "")
+                        "torch" -> "🔦" to (if (big) (if (torch) "Allumée" else "Lampe") else "")
+                        else -> (if (big) "📝" else "📝") to (if (big) prof.note.ifBlank { "Ta note" } else "")
+                    }
+                    Text(a, color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = if (big) 18.sp else 15.sp, maxLines = 1,
+                        modifier = when (wType(w)) {
+                            "music" -> Modifier.clickable(enabled = !editing) { if (m?.playing == true) m.ctrl?.transportControls?.pause() else m?.ctrl?.transportControls?.play() }
+                            "torch" -> Modifier.clickable(enabled = !editing) { torch = !torch; setTorch(ctx, torch) }
+                            else -> Modifier })
+                    if (b.isNotBlank()) Text(b, color = Color.White.copy(alpha = .8f), fontFamily = SF, fontSize = 12.sp, maxLines = if (big) 2 else 1)
+                }
+            }
+        }
+        if (editing && prof.widgets.isEmpty()) Text("＋ Ajouter des widgets", color = Color.White, fontFamily = SF, fontSize = 14.sp, modifier = Modifier.padding(10.dp))
+    }
+}
+
+@Composable
+fun LockButtons(prof: LockProfile, live: Boolean, onUnlock: ((() -> Unit)?) -> Unit) {
+    val ctx = LocalContext.current
+    var torch by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (prof.buttons) Glass(Modifier.size(52.dp).then(if (live) Modifier.clickable { torch = !torch; setTorch(ctx, torch) } else Modifier), CircleShape, tint = !torch) {
+            Text("🔦", fontSize = 20.sp, modifier = Modifier.align(Alignment.Center)) }
+        Spacer(Modifier.weight(1f))
+        if (prof.buttons) Glass(Modifier.size(52.dp).then(if (live) Modifier.clickable {
+            try { ctx.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) { onUnlock { safeStart(ctx, Intent(MediaStore.ACTION_IMAGE_CAPTURE)) } }
+        } else Modifier), CircleShape, tint = true) { Text("📷", fontSize = 20.sp, modifier = Modifier.align(Alignment.Center)) }
     }
 }
 
@@ -258,7 +341,10 @@ fun LockEditor(act: MainActivity, start: LockProfile, onCancel: () -> Unit, onDo
             else if (dx > 90f) prof = prof.copy(filter = (prof.filter - 1 + LOCK_FILTERS.size) % LOCK_FILTERS.size)
             dx = 0f }) { _, d -> dx += d }
     }) {
-        LockFace(prof, live = false, edit = { sheet = it })
+        LockFace(prof, live = false, edit = { sheet = it }, onMove = { dx, dy ->
+            val cx = (if (prof.cx >= 0f) prof.cx else if (prof.left) .07f else .5f) + dx
+            val cy = (if (prof.cy >= 0f) prof.cy else .1f) + dy
+            prof = prof.copy(cx = cx.coerceIn(0f, 1f), cy = cy.coerceIn(0f, .8f)) })
         // top bar
         Row(Modifier.fillMaxWidth().systemBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Glass(Modifier.clickable { onCancel() }, RoundedCornerShape(50)) { Text("Annuler", color = Color.White, fontFamily = SF, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
@@ -271,7 +357,7 @@ fun LockEditor(act: MainActivity, start: LockProfile, onCancel: () -> Unit, onDo
         }
         // bottom tools
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Touche l'heure, la date ou les widgets · balaye ◀ ▶ pour les filtres", color = Color.White.copy(alpha = .8f), fontFamily = SF, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+            Text("Fais glisser l'heure pour la déplacer · touche-la pour la modifier · touche les widgets", color = Color.White.copy(alpha = .8f), fontFamily = SF, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ToolBtn("🖼", "Photo") { val t = "lk_${prof.id}"; prof = prof.copy(wall = "file_$t"); act.pickWallpaper(t) }
                 ToolBtn("❀", "Fonds") { sheet = "wall" }
@@ -286,6 +372,12 @@ fun LockEditor(act: MainActivity, start: LockProfile, onCancel: () -> Unit, onDo
             when (sheet) {
                 "clock" -> {
                     SheetTitle("Police et couleur")
+                    SheetLabel("Style")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LOCK_STYLES.forEachIndexed { i, n -> SmallChip(n, prof.style == i) { prof = prof.copy(style = i) } }
+                        SmallChip("⌖ Recentrer", false) { prof = prof.copy(cx = -1f, cy = -1f) }
+                    }
+                    SheetLabel("Police")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         CLOCK_FONTS.forEachIndexed { i, (n, f) ->
                             Column(Modifier.clip(RoundedCornerShape(14.dp)).background(if (i == prof.font) Color(0xFF3A3A3C) else Color(0xFF2C2C2E))
@@ -317,14 +409,33 @@ fun LockEditor(act: MainActivity, start: LockProfile, onCancel: () -> Unit, onDo
                     LOCK_TOP.forEachIndexed { i, n -> SheetOption(n, prof.top == i) { prof = prof.copy(top = i) } }
                 }
                 "widgets" -> {
-                    SheetTitle("Ajouter des widgets")
-                    Text("Jusqu'à 4. Touche pour ajouter ou retirer.", color = IOS.gray, fontFamily = SF, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
-                    LOCK_WIDGETS.forEach { (k, n) ->
-                        val on = k in prof.widgets
-                        SheetOption(n, on) { prof = prof.copy(widgets = if (on) prof.widgets - k else (prof.widgets + k).take(4)) }
+                    SheetTitle("Widgets de l'écran verrouillé")
+                    Text("Jusqu'à 8 cases (petit = 1, moyen = 2). Utilise ◀ ▶ pour l'ordre et la taille.", color = IOS.gray, fontFamily = SF, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { SmallChip("Sous l'heure", prof.wpos == 0) { prof = prof.copy(wpos = 0) }; SmallChip("En bas", prof.wpos == 1) { prof = prof.copy(wpos = 1) } }
+                    SheetLabel("Sur l'écran (${wCells(prof.widgets)}/8)")
+                    prof.widgets.forEachIndexed { i, w ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF2C2C2E)).padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(LOCK_WIDGETS.firstOrNull { it.first == wType(w) }?.second ?: w, color = Color.White, fontFamily = SF, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            fun move(d: Int) { val l = prof.widgets.toMutableList(); val j = i + d; if (j in l.indices) { java.util.Collections.swap(l, i, j); prof = prof.copy(widgets = l) } }
+                            Text("◀", color = Color.White, modifier = Modifier.clickable { move(-1) }.padding(8.dp))
+                            Text("▶", color = Color.White, modifier = Modifier.clickable { move(1) }.padding(8.dp))
+                            SmallChip(if (wSize(w) == 2) "Moyen" else "Petit", wSize(w) == 2) {
+                                val l = prof.widgets.toMutableList(); val nw = if (wSize(w) == 2) wType(w) else wType(w) + "@M"
+                                l[i] = nw; if (wCells(l) <= 8) prof = prof.copy(widgets = l) }
+                            Text("✕", color = IOS.red, modifier = Modifier.clickable { prof = prof.copy(widgets = prof.widgets - w) }.padding(8.dp))
+                        }
                     }
-                    if ("weather" in prof.widgets && (niaPrefs(ctx).getString("w_city", "") ?: "").isBlank())
-                        Text("Pense à choisir ta ville dans Réglages › Météo.", color = IOS.orange, fontFamily = SF, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                    SheetLabel("Ajouter")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LOCK_WIDGETS.forEach { (k, n) -> SmallChip(n, false) { if (wCells(prof.widgets) < 8) prof = prof.copy(widgets = prof.widgets + k) } }
+                    }
+                    if (prof.widgets.any { wType(it) == "note" }) {
+                        SheetLabel("Texte de la note")
+                        BasicTextField(prof.note, { prof = prof.copy(note = it) }, singleLine = true, textStyle = TextStyle(color = Color.White, fontFamily = SF, fontSize = 17.sp),
+                            cursorBrush = SolidColor(IOS.blue), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF2C2C2E)).padding(14.dp))
+                    }
+                    if (prof.widgets.any { wType(it) == "weather" } && (niaPrefs(ctx).getString("w_city", "") ?: "").isBlank())
+                        Text("Pense à choisir ta ville dans Paramètres › Météo.", color = IOS.orange, fontFamily = SF, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                 }
                 "wall" -> {
                     SheetTitle("Fonds d'écran")
