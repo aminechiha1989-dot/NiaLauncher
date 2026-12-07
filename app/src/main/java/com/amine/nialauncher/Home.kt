@@ -88,7 +88,9 @@ fun NiaRoot(act: MainActivity) {
     val p = remember { niaPrefs(ctx) }
     val tick = NiaState.tick.intValue
     val sysDark = isSystemInDarkTheme()
-    val ui = remember(tick, sysDark) { readUi(p, sysDark) }
+    val homeWall = remember(tick) { p.getString("wall_home", "ios") ?: "ios" }
+    val wallTint by produceState(Color(0xFF3A4A6A), homeWall) { value = withContext(Dispatchers.Default) { wallBitmap(ctx, homeWall)?.let { Color(avgColor(it)) } ?: Color(0xFF3A4A6A) } }
+    val ui = remember(tick, sysDark, wallTint) { readUi(p, sysDark, wallTint) }
     var apps by remember { mutableStateOf(emptyList<App>()) }
     val appsVersion = AppCache.version.intValue
     val iconV = IconState.v.intValue
@@ -137,7 +139,7 @@ fun Welcome(onSetup: () -> Unit, onLater: () -> Unit) {
             Text(w, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 56.sp, color = Color.White)
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Nia — ton iPhone sur Android", color = Color(0xFFBBBBBB), fontFamily = SF, fontSize = 15.sp)
+            Text("Nia OS — l'esprit ColorOS 16", color = Color(0xFFBBBBBB), fontFamily = SF, fontSize = 15.sp)
             Surface(onClick = onSetup, shape = RoundedCornerShape(16.dp), color = IOS.blue, modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
                 Text("Configurer", color = Color.White, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
             }
@@ -161,7 +163,7 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
     val hidden = remember(tick) { p.getStringSet("hidden", emptySet())!!.toSet() }
     val locked = remember(tick) { p.getStringSet("locked", emptySet())!!.toSet() }
     val counts = NotifService.items.groupingBy { it.pkg }.eachCount()
-    val pageCount = rememberUpdatedState(pages.size + 1)
+    val pageCount = rememberUpdatedState(pages.size.coerceAtLeast(1))
     val pager = rememberPagerState { pageCount.value }
     var edit by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
@@ -172,11 +174,14 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
     var iconPick by remember { mutableStateOf<App?>(null) }
     var breaker by remember { mutableStateOf<Pair<App, Long>?>(null) }
     var addWidget by remember { mutableStateOf(false) }
+    var drawer by remember { mutableStateOf(false) }
+    var notifCenter by remember { mutableStateOf(false) }
+    var control by remember { mutableStateOf(false) }
     val wallKey = remember(tick) { p.getString("wall_home", "ios") ?: "ios" }
     val wall by produceState<ImageBitmap?>(WallCache.map[wallKey]?.asImageBitmap(), wallKey) { value = withContext(Dispatchers.Default) { wallBitmap(ctx, wallKey)?.asImageBitmap() } }
 
-    LaunchedEffect(resume) { edit = false; selected = null; spotlight = false; openFolder = null; menu = null; try { pager.animateScrollToPage(0) } catch (_: Throwable) {} }
-    BackHandler(edit || spotlight || openFolder != null) { if (spotlight) spotlight = false else if (openFolder != null) openFolder = null else { edit = false; selected = null } }
+    LaunchedEffect(resume) { edit = false; selected = null; spotlight = false; openFolder = null; menu = null; drawer = false; notifCenter = false; control = false; try { pager.animateScrollToPage(0) } catch (_: Throwable) {} }
+    BackHandler(edit || spotlight || openFolder != null || drawer || notifCenter || control) { drawer = false; notifCenter = false; control = false; if (spotlight) spotlight = false else if (openFolder != null) openFolder = null else { edit = false; selected = null } }
 
     fun open(a: App) {
         if (edit) return
@@ -234,8 +239,8 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
-    val onLibrary = pager.currentPage >= pages.size
-    val libraryFrac = if (pages.isEmpty()) 1f else ((pager.currentPage + pager.currentPageOffsetFraction) - (pages.size - 1)).coerceIn(0f, 1f)
+    val onLibrary = false
+    val libraryFrac = 0f
 
     Box(Modifier.fillMaxSize()) {
         val hAlign = remember(tick) { when (p.getInt("align_home", 1)) { 0 -> Alignment.TopCenter; 2 -> Alignment.BottomCenter; else -> Alignment.Center } }
@@ -257,9 +262,10 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
                         .pointerInput(edit) { detectTapGestures(onLongPress = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); edit = true },
                             onDoubleTap = { if (!edit && p.getBoolean("g_double", true)) lockScreen() },
                             onTap = { if (edit && selected != null) { moveTo(selected!!, page, null); selected = null } }) }
-                        .pointerInput(edit) { var startY = 0f; var dy = 0f
-                            detectVerticalDragGestures(onDragStart = { startY = it.y; dy = 0f }, onDragEnd = {
-                                if (!edit && dy > 90f) { if (startY < 200f || p.getInt("g_down", 0) == 1) notifShade() else spotlight = true }
+                        .pointerInput(edit) { var startX = 0f; var dy = 0f
+                            detectVerticalDragGestures(onDragStart = { startX = it.x; dy = 0f }, onDragEnd = {
+                                if (!edit && dy > 90f) { when (p.getInt("g_down", 0)) { 1 -> spotlight = true; 2 -> notifShade(); else -> if (startX < size.width / 2) notifCenter = true else control = true } }
+                                else if (!edit && dy < -90f) drawer = true
                             }) { _, d -> dy += d } }) {
                         HomeGrid(pages[page], byKey, counts, edit, selected, act,
                             onTap = { item -> if (edit) tapItem(item, page) else when {
@@ -272,20 +278,20 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
                 } else AppLibrary(apps.filter { it.key !in hidden }, counts, onOpen = { open(it) }, onLong = { menu = it }, onSearch = { spotlight = true })
             }
 
-            // iOS 26/27 search pill + page dots
-            if (!onLibrary || libraryFrac < 1f) Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center) {
-                Glass(Modifier.clickable { spotlight = true }, RoundedCornerShape(50)) {
-                    Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("🔍", fontSize = 11.sp); Spacer(Modifier.width(6.dp))
-                        if (pages.size > 1) repeat(pages.size + 1) { i ->
-                            Box(Modifier.padding(horizontal = 3.dp).size(6.dp).clip(CircleShape).background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = .35f)))
-                        } else Text("Rechercher", color = Color.White, fontFamily = SF, fontSize = 13.sp)
-                    }
-                }
+            // page dots + ColorOS global search bar
+            if (pages.size > 1) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center) {
+                repeat(pages.size) { i -> Box(Modifier.padding(horizontal = 3.dp).size(if (i == pager.currentPage) 7.dp else 5.dp).clip(CircleShape).background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = .4f))) }
             }
+            if (ui.searchBar && !edit) Glass(Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp).clickable { spotlight = true }, RoundedCornerShape(50)) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🔍", fontSize = 13.sp); Text("  Rechercher", color = Color.White.copy(alpha = .85f), fontFamily = SF, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("▦", color = Color.White.copy(alpha = .8f), fontSize = 16.sp, modifier = Modifier.clickable { drawer = true })
+                }
+            } else Spacer(Modifier.height(8.dp))
             // Dock
             AnimatedVisibility(!onLibrary) {
-                Glass(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp).height(ui.iconSize.dp + 28.dp), RoundedCornerShape(34.dp)) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp).height(ui.iconSize.dp + 28.dp)
+                    .then(if (ui.dockBg) Modifier.clip(RoundedCornerShape(30.dp)).background(Color.White.copy(alpha = .2f)) else Modifier)) {
                     Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         dock.forEachIndexed { i, k ->
                             val a = byKey[k]
@@ -344,6 +350,23 @@ fun HomeScreen(act: MainActivity, apps: List<App>, resume: Int, onSettings: (Str
             }
         }
 
+        // Aqua Dynamics capsule
+        if (!edit && p.getBoolean("aqua", true)) AquaCapsule(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 4.dp))
+        // ColorOS-style edit tabs
+        if (edit) Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf(Triple("🖼", "Fonds d'écran") { onSettings("wallpaper") }, Triple("▤", "Widgets") { addWidget = true },
+                Triple("🎨", "Apparence") { onSettings("appearance") }, Triple("⚙", "Paramètres") { onSettings("home") }).forEach { (i, l, f) ->
+                Glass(Modifier.clickable { f() }, RoundedCornerShape(20.dp), tint = true) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(i, fontSize = 20.sp, color = Color.White); Text(l, color = Color.White, fontFamily = SF, fontSize = 11.sp) }
+                }
+            }
+        }
+        AnimatedVisibility(drawer, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
+            AppDrawer(apps.filter { it.key !in hidden }, counts, onOpen = { drawer = false; open(it) }, onLong = { menu = it }, onClose = { drawer = false })
+        }
+        AnimatedVisibility(notifCenter, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) { NotificationCenter { notifCenter = false } }
+        AnimatedVisibility(control, enter = slideInVertically { -it } + fadeIn(), exit = slideOutVertically { -it } + fadeOut()) { ControlCenter(act) { control = false } }
         // Spotlight
         AnimatedVisibility(spotlight, enter = fadeIn() + slideInVertically { -it / 6 }, exit = fadeOut()) {
             Spotlight(apps.filter { it.key !in hidden }, onOpen = { spotlight = false; open(it) }, onClose = { spotlight = false })
@@ -501,7 +524,7 @@ fun FolderOverlay(name: String, byKey: Map<String, App>, counts: Map<String, Int
 }
 
 /* ======================= Built-in widgets ======================= */
-val CLOCK_MODELS = listOf("Classique", "Sombre", "Numérique", "Empilé", "Minimal")
+val CLOCK_MODELS = listOf("Classique", "Sombre", "Numérique", "Empilé", "Minimal", "ColorOS")
 
 @Composable
 fun BuiltInWidget(item: String, act: MainActivity, onOpenApp: (App) -> Unit) {
@@ -635,13 +658,19 @@ fun BatteryWidget(size: Char) {
 fun ClockWidget(size: Char) {
     val ctx = LocalContext.current
     val tick = NiaState.tick.intValue
-    val model = remember(tick) { niaPrefs(ctx).getInt("clockw_model", 0) }
+    val model = remember(tick) { niaPrefs(ctx).getInt("clockw_model", 5) }
     var now by remember { mutableStateOf(Calendar.getInstance()) }
     LaunchedEffect(Unit) { while (true) { now = Calendar.getInstance(); delay(1000) } }
     val fmt = { f: String -> SimpleDateFormat(f, Locale.FRANCE).format(now.time) }
-    val faceBg = if (model == 1) Brush.verticalGradient(listOf(Color(0xFF1C1C1E), Color(0xFF000000))) else Brush.verticalGradient(listOf(Color(0xFF1C1C1E), Color(0xFF2C2C2E)))
+    val faceBg = if (model == 5) null else if (model == 1) Brush.verticalGradient(listOf(Color(0xFF1C1C1E), Color(0xFF000000))) else Brush.verticalGradient(listOf(Color(0xFF1C1C1E), Color(0xFF2C2C2E)))
     WidgetFrame("w:clock", faceBg, true) { _ ->
         when (model) {
+            5 -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.Center) {   // ColorOS Flux clock
+                val p = niaPrefs(ctx)
+                Text(fmt("HH:mm"), color = Color.White, fontFamily = SF, fontWeight = FontWeight.Light, fontSize = when (size) { 'L' -> 92.sp; 'M' -> 58.sp; else -> 40.sp }, lineHeight = when (size) { 'L' -> 94.sp; 'M' -> 60.sp; else -> 42.sp })
+                Text(fmt("EEE d MMMM").replaceFirstChar { it.uppercase() } + if (p.contains("w_temp") && size != 'S') "  ·  ${Weather.emoji(p.getInt("w_code", 0))} ${p.getInt("w_temp", 0)}°" else "",
+                    color = Color.White.copy(alpha = .88f), fontFamily = SF, fontWeight = FontWeight.Medium, fontSize = if (size == 'S') 11.sp else 15.sp, maxLines = 1)
+            }
             2 -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {   // numérique
                 Text(fmt("HH:mm"), color = Color.White, fontFamily = SF, fontWeight = FontWeight.Bold, fontSize = when (size) { 'L' -> 96.sp; 'M' -> 64.sp; else -> 44.sp })
                 Text(fmt("EEEE d MMMM").replaceFirstChar { it.uppercase() }, color = Color.White.copy(alpha = .8f), fontFamily = SF, fontSize = if (size == 'S') 11.sp else 15.sp)

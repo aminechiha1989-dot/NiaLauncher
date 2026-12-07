@@ -148,7 +148,7 @@ object HomeLayout {
             "com.google.android.apps.maps", "com.android.vending", "com.google.android.apps.photos", "com.android.settings", "com.coloros.gallery3d",
             "com.spotify.music", "com.facebook.orca", "com.snapchat.android", "org.telegram.messenger", "com.google.android.calendar", "com.coloros.calculator")
         val first = (popular.mapNotNull { appFor(it) } + apps.map { it.key }).distinct().filter { it !in dock }
-        val page1 = mutableListOf("w:weather", "w:calendar", "w:battery") + first.take(8)
+        val page1 = mutableListOf("w:clock@M", "w:weather@S", "w:calendar@S") + first.take(8)
         val page2 = first.drop(8).take(24).toMutableList()
         savePages(p, listOf(page1, page2))
         saveDock(p, dock)
@@ -201,10 +201,19 @@ class MainActivity : ComponentActivity() {
         try { enableEdgeToEdge() } catch (_: Throwable) {}
         host = AppWidgetHost(applicationContext, 1024)
         // New iOS model: start from a clean slate once (old settings, favourites and themes are erased).
+        if (prefs.getInt("schema", 0) in 10 until 20) {
+            val keep = listOf("lockscreen", "lk_mode", "lk_pin", "w_city", "w_lat", "w_lon", "w_temp", "w_code", "w_min", "w_max", "onboarded", "contacts_on", "locked", "hidden", "watch")
+            val saved = prefs.all.filterKeys { it in keep }
+            try { host.deleteHost() } catch (_: Throwable) {}
+            val ed = prefs.edit().clear()
+            saved.forEach { (k, v) -> when (v) { is Boolean -> ed.putBoolean(k, v); is Int -> ed.putInt(k, v); is Float -> ed.putFloat(k, v); is Long -> ed.putLong(k, v); is String -> ed.putString(k, v)
+                is Set<*> -> ed.putStringSet(k, v.map { it.toString() }.toSet()) } }
+            ed.putInt("schema", 20).putString("wall_home", "ios").commit()
+        }
         if (prefs.getInt("schema", 0) < 10) {
             try { host.deleteHost() } catch (_: Throwable) {}
             NiaLock.stop(this)
-            prefs.edit().clear().putInt("schema", 10).commit()
+            prefs.edit().clear().putInt("schema", 20).commit()
             listOf("poster_bg.jpg", "wall_home.jpg", "wall_lock.jpg").forEach { File(filesDir, it).delete() }
         }
         try { getSystemService(LauncherApps::class.java).registerCallback(pkgCb, android.os.Handler(mainLooper)) } catch (_: Throwable) {}
@@ -317,14 +326,14 @@ class MainActivity : ComponentActivity() {
                     "S" -> { val a = e.getJSONArray("v"); ed.putStringSet(k, (0 until a.length()).map { a.getString(it) }.toSet()) }
                 }
             }
-            ed.putInt("schema", 10).commit(); Toast.makeText(this, "Configuration restaurée ✔", Toast.LENGTH_SHORT).show(); recreate()
+            ed.putInt("schema", 20).commit(); Toast.makeText(this, "Configuration restaurée ✔", Toast.LENGTH_SHORT).show(); recreate()
         } catch (_: Throwable) { Toast.makeText(this, "Fichier de sauvegarde invalide", Toast.LENGTH_SHORT).show() }
     }
 
     fun resetAll() {
         try { host.deleteHost() } catch (_: Throwable) {}
         NiaLock.stop(this)
-        prefs.edit().clear().putInt("schema", 10).commit()
+        prefs.edit().clear().putInt("schema", 20).commit()
         listOf("wall_home.jpg", "wall_lock.jpg").forEach { File(filesDir, it).delete() }
         WallCache.map.clear()
         Toast.makeText(this, "Tout a été réinitialisé", Toast.LENGTH_SHORT).show()

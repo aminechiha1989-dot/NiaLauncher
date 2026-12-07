@@ -68,15 +68,15 @@ data class LockProfile(
     val wall: String = "same", val filter: Int = 0, val align: Int = 1,
     val font: Int = 0, val weight: Int = 6, val color: Int = 0xFFFFFFFF.toInt(), val px: Int = 100,
     val top: Int = 0, val widgets: List<String> = listOf("weather", "battery"),
-    val buttons: Boolean = true, val notifs: Boolean = true, val msg: String = "",
+    val buttons: Boolean = true, val notifs: Boolean = true, val msg: String = "", val left: Boolean = false, val glow: Boolean = true,
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("wall", wall).put("filter", filter).put("align", align).put("font", font).put("weight", weight)
-        .put("color", color).put("px", px).put("top", top).put("widgets", JSONArray(widgets)).put("buttons", buttons).put("notifs", notifs).put("msg", msg)
+        .put("color", color).put("px", px).put("top", top).put("widgets", JSONArray(widgets)).put("buttons", buttons).put("notifs", notifs).put("msg", msg).put("left", left).put("glow", glow)
     companion object {
         fun from(o: JSONObject) = LockProfile(o.optLong("id"), o.optString("wall", "same"), o.optInt("filter"), o.optInt("align", 1), o.optInt("font"), o.optInt("weight", 6),
             o.optInt("color", -1), o.optInt("px", 100), o.optInt("top"),
             o.optJSONArray("widgets")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
-            o.optBoolean("buttons", true), o.optBoolean("notifs", true), o.optString("msg", ""))
+            o.optBoolean("buttons", true), o.optBoolean("notifs", true), o.optString("msg", ""), o.optBoolean("left", false), o.optBoolean("glow", true))
     }
 }
 
@@ -93,8 +93,10 @@ object Profiles {
             color = p.getInt("lk_color", -1), px = p.getInt("lk_px", 100), align = p.getInt("align_lock", 1),
             widgets = if (p.getBoolean("lk_widgets", true)) listOf("weather", "battery", "alarm") else emptyList(),
             buttons = p.getBoolean("lk_buttons", true), notifs = p.getBoolean("lk_notifs", true), msg = p.getString("lk_msg", "") ?: "")
-        return mutableListOf(first, LockProfile(id = 2, wall = "night", font = 3, weight = 8, color = 0xFFFFD60A.toInt(), px = 140, top = 1),
-            LockProfile(id = 3, wall = "bloom", font = 5, weight = 2, px = 120, filter = 0, widgets = listOf("event", "weather")))
+        return mutableListOf(first.copy(font = 0, weight = 2, px = 110, left = true, widgets = listOf("weather", "battery")),
+            LockProfile(id = 2, wall = "mountain", font = 4, weight = 8, color = 0xFFFFFFFF.toInt(), px = 140, top = 1),
+            LockProfile(id = 3, wall = "night", font = 3, weight = 8, color = 0xFFFFD60A.toInt(), px = 150, top = 0),
+            LockProfile(id = 4, wall = "bloom", font = 5, weight = 2, px = 120, widgets = listOf("event", "weather"), left = true))
     }
     fun save(p: SharedPreferences, l: List<LockProfile>) { p.edit().putString("lk_profiles", JSONArray(l.map { it.json() }).toString()).apply(); NiaState.bump() }
     fun activeIndex(p: SharedPreferences, size: Int) = p.getInt("lk_active", 0).coerceIn(0, (size - 1).coerceAtLeast(0))
@@ -141,7 +143,7 @@ fun LockFace(prof: LockProfile, live: Boolean, onUnlock: ((() -> Unit)?) -> Unit
         }
         when (prof.filter) { 2 -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .42f))); 4 -> Box(Modifier.fillMaxSize().background(color.copy(alpha = .35f))) }
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x55000000), Color.Transparent, Color.Transparent, Color(0x66000000)))))
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 24.dp), horizontalAlignment = if (prof.left) Alignment.Start else Alignment.CenterHorizontally) {
             Text("🔒", fontSize = 16.sp, modifier = Modifier.padding(top = if (editing) 54.dp else 10.dp))
             val topTxt = when (prof.top) {
                 1 -> "$weatherTxt  ${p.getString("w_city", "") ?: ""}"
@@ -152,7 +154,8 @@ fun LockFace(prof: LockProfile, live: Boolean, onUnlock: ((() -> Unit)?) -> Unit
             Text(topTxt, color = color.copy(alpha = .92f), fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, maxLines = 1,
                 modifier = Modifier.padding(top = 8.dp).then(zone("top")))
             Text(SimpleDateFormat("HH:mm", Locale.FRANCE).format(now), color = color, fontFamily = clockFont(prof.font), fontWeight = WEIGHTS[prof.weight.coerceIn(0, 8)],
-                fontSize = prof.px.sp, lineHeight = (prof.px * 1.05f).sp, textAlign = TextAlign.Center, maxLines = 1, modifier = Modifier.then(zone("clock")))
+                fontSize = prof.px.sp, lineHeight = (prof.px * 1.05f).sp, textAlign = if (prof.left) TextAlign.Start else TextAlign.Center, maxLines = 1, modifier = Modifier.then(zone("clock")),
+                style = if (prof.glow) TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color(0x88000000), androidx.compose.ui.geometry.Offset(0f, 6f), 24f)) else TextStyle.Default)
             Row(Modifier.padding(top = 6.dp).then(zone("widgets")).defaultMinSize(minWidth = if (editing) 220.dp else 0.dp, minHeight = if (editing) 36.dp else 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
                 prof.widgets.forEach { w ->
@@ -301,6 +304,10 @@ fun LockEditor(act: MainActivity, start: LockProfile, onCancel: () -> Unit, onDo
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         LOCK_COLORS.forEach { c -> Box(Modifier.size(34.dp).clip(CircleShape).background(Color(c)).border(if (c == prof.color) 3.dp else 1.dp, if (c == prof.color) IOS.blue else Color(0x55FFFFFF), CircleShape).clickable { prof = prof.copy(color = c) }) }
                     }
+                    SheetLabel("Position et effet")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SmallChip("Centrée", !prof.left) { prof = prof.copy(left = false) }; SmallChip("À gauche", prof.left) { prof = prof.copy(left = true) }
+                        SmallChip("Ombre lumineuse", prof.glow) { prof = prof.copy(glow = !prof.glow) } }
                     SheetLabel("Nuance")
                     val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(prof.color, it) }
                     Slider(hsv[0], { prof = prof.copy(color = android.graphics.Color.HSVToColor(floatArrayOf(it, .65f, 1f))) }, valueRange = 0f..359f)

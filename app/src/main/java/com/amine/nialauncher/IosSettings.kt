@@ -49,13 +49,13 @@ import kotlinx.coroutines.withContext
 /* ======================= iOS settings look ======================= */
 data class SC(val bg: Color, val cell: Color, val text: Color, val sub: Color, val sep: Color)
 val LocalSC = compositionLocalOf { SC(Color.Black, Color(0xFF1C1C1E), Color.White, Color(0xFF8E8E93), Color(0xFF38383A)) }
-fun scFor(dark: Boolean) = if (dark) SC(Color.Black, Color(0xFF1C1C1E), Color.White, Color(0xFF8E8E93), Color(0xFF38383A))
-else SC(Color(0xFFF2F2F7), Color.White, Color.Black, Color(0xFF8E8E93), Color(0xFFC6C6C8))
+fun scFor(dark: Boolean) = if (dark) SC(Color(0xFF0F0F12), Color(0xFF1E1E22), Color.White, Color(0xFF9A9AA2), Color(0xFF2E2E34))
+else SC(Color(0xFFF1F2F6), Color.White, Color(0xFF15161A), Color(0xFF8A8C94), Color(0xFFE6E7EB))
 
 data class Pg(val id: String, val title: String, val icon: String, val color: Color, val group: Int)
 val PAGES = listOf(
     Pg("wallpaper", "Fond d'écran", "❀", IOS.cyan, 1), Pg("lock", "Écran verrouillé", "🔒", IOS.indigo, 1),
-    Pg("home", "Écran d'accueil et bibliothèque", "▦", IOS.blue, 1), Pg("appearance", "Apparence et icônes", "◐", IOS.purple, 1),
+    Pg("home", "Écran d'accueil", "▦", IOS.blue, 1), Pg("appearance", "Personnalisation", "◐", IOS.purple, 1),
     Pg("notifications", "Notifications", "🔔", IOS.red, 2), Pg("widgets", "Widgets", "▤", IOS.orange, 2), Pg("weather", "Météo", "☁", IOS.cyan, 2),
     Pg("search", "Recherche", "🔍", IOS.gray, 2), Pg("gestures", "Gestes", "✋", IOS.teal, 2), Pg("screentime", "Temps d'écran", "⏳", IOS.purple, 2),
     Pg("repair", "Dépannage écran verrouillé", "🛠", IOS.red, 3), Pg("privacy", "Confidentialité et sécurité", "✋", IOS.blue, 3), Pg("battery", "Batterie et autorisations", "▮", IOS.green, 3), Pg("general", "Général", "⚙", IOS.gray, 3),
@@ -79,7 +79,7 @@ fun IosSettings(act: MainActivity, apps: List<App>, start: String, onClose: () -
                         Spacer(Modifier.weight(1f))
                         if (stack.size > 1) Text("OK", color = IOS.blue, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, modifier = Modifier.clickable { onClose() }.padding(8.dp))
                     }
-                    val title = when (page) { "root" -> "Réglages"; "setup" -> "Configuration"; else -> PAGES.firstOrNull { it.id == page }?.title ?: "" }
+                    val title = when (page) { "root" -> "Paramètres"; "setup" -> "Configuration"; else -> PAGES.firstOrNull { it.id == page }?.title ?: "" }
                     Text(title, color = sc.text, fontFamily = SF, fontWeight = FontWeight.Bold, fontSize = if (page == "root") 34.sp else 28.sp, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
                     when (page) {
                         "root" -> RootPage { stack.add(it) }
@@ -112,12 +112,12 @@ fun IosSettings(act: MainActivity, apps: List<App>, start: String, onClose: () -
 
 @Composable
 fun Group(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(LocalSC.current.cell), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(LocalSC.current.cell), content = content)
 }
 @Composable fun Sep(indent: Boolean = true) = Box(Modifier.fillMaxWidth().padding(start = if (indent) 58.dp else 16.dp).height(0.5.dp).background(LocalSC.current.sep))
 
 @Composable
-fun IconSq(icon: String, color: Color) = Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(color), contentAlignment = Alignment.Center) {
+fun IconSq(icon: String, color: Color) = Box(Modifier.size(32.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
     Text(icon, color = Color.White, fontSize = 15.sp, fontFamily = SF, fontWeight = FontWeight.Bold)
 }
 
@@ -145,7 +145,7 @@ fun ToggleCell(title: String, checked: Boolean, icon: String? = null, color: Col
             Text(title, color = sc.text, fontFamily = SF, fontSize = 17.sp)
             if (sub != null) Text(sub, color = sc.sub, fontFamily = SF, fontSize = 13.sp)
         }
-        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = IOS.green, checkedThumbColor = Color.White, checkedBorderColor = IOS.green,
+        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = LocalUi.current.accent, checkedThumbColor = Color.White, checkedBorderColor = LocalUi.current.accent,
             uncheckedTrackColor = Color(0x33787880), uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent))
     }
 }
@@ -202,8 +202,8 @@ fun RootPage(go: (String) -> Unit) {
             Box(Modifier.size(60.dp).clip(CircleShape).background(Brush.linearGradient(listOf(IOS.blue, IOS.purple))), contentAlignment = Alignment.Center) {
                 Text("N", color = Color.White, fontFamily = SF, fontWeight = FontWeight.Bold, fontSize = 28.sp) }
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text("Nia", color = sc.text, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
-                Text("Style iOS 27 · Liquid Glass", color = sc.sub, fontFamily = SF, fontSize = 13.sp)
+                Text("Nia OS", color = sc.text, fontFamily = SF, fontWeight = FontWeight.SemiBold, fontSize = 21.sp)
+                Text("Inspiré de ColorOS 16", color = sc.sub, fontFamily = SF, fontSize = 13.sp)
             }
             Text("›", color = sc.sub, fontSize = 22.sp)
         }
@@ -451,6 +451,20 @@ fun AppearancePage() {
         packs.forEach { (pkg, label) -> Sep(false); Cell(label, chevron = false, value = if (cur == pkg) "✓" else "") { p.set { putString("iconpack", pkg) }; IconState.bump() } }
     }
     Footer("Installe un pack d'icônes du Play Store (Arcticons, Delta, Whicons…) : il apparaîtra ici. Appui long sur une app › Changer l'icône pour une seule app.")
+    Header("Style ColorOS")
+    Group {
+        ToggleCell("Couleurs adaptées au fond d'écran", remember(t) { p.getBoolean("flux", true) }, sub = "Dossiers, widgets et panneaux prennent la teinte du fond") { v -> p.set { putBoolean("flux", v) } }; Sep(false)
+        ToggleCell("Barre de recherche sur l'accueil", remember(t) { p.getBoolean("searchbar", true) }) { v -> p.set { putBoolean("searchbar", v) } }; Sep(false)
+        ToggleCell("Fond derrière le dock", remember(t) { p.getBoolean("dockbg", false) }) { v -> p.set { putBoolean("dockbg", v) } }; Sep(false)
+        ToggleCell("Capsule d'infos en direct (musique, charge, rendez-vous)", remember(t) { p.getBoolean("aqua", true) }) { v -> p.set { putBoolean("aqua", v) } }
+    }
+    Header("Couleur d'accent")
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(sc.cell).padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        val cur = remember(t) { p.getInt("accent", ACCENTS[0]) }
+        ACCENTS.forEach { c -> Box(Modifier.size(32.dp).clip(CircleShape).background(Color(c)).border(if (c == cur) 3.dp else 0.dp, sc.text, CircleShape).clickable { p.set { putInt("accent", c) } }) }
+    }
+    Header("Forme des icônes")
+    Segmented(listOf("Arrondie", "Ronde", "Carrée"), remember(t) { p.getInt("iconshape", 0) }) { i -> p.set { putInt("iconshape", i) } }
     Header("Barre d'état")
     Group { ToggleCell("Masquer la barre d'état sur l'accueil", remember(t) { p.getBoolean("hidebar", false) }) { v -> p.set { putBoolean("hidebar", v) } } }
 }
@@ -558,8 +572,8 @@ fun GesturesPage() {
         Status(acc, "Service « Nia – Verrouillage »", "Nécessaire pour éteindre l'écran") { safeStart(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
     }
     Header("Balayer vers le bas sur l'accueil")
-    Segmented(listOf("Recherche", "Notifications"), remember(t) { p.getInt("g_down", 0) }) { i -> p.set { putInt("g_down", i) } }
-    Footer("Depuis le haut de l'écran, le balayage ouvre toujours les notifications, comme sur iPhone.")
+    Segmented(listOf("Notif. / Contrôle", "Recherche", "Volet Oppo"), remember(t) { p.getInt("g_down", 0) }) { i -> p.set { putInt("g_down", i) } }
+    Footer("« Notif. / Contrôle » (comme ColorOS) : à gauche le centre de notifications, à droite le centre de contrôle. Balayer vers le haut ouvre le tiroir d'applications.")
 }
 
 /* ---------------- Screen time ---------------- */
